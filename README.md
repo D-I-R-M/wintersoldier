@@ -94,8 +94,10 @@ Full runbook with checks at each step: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 ## Hosting the page on AWS Amplify (optional front door)
 
 The backend (Lambda, DynamoDB, SNS, EventBridge) is deployed by SAM; **Amplify Hosting cannot run it**. It can
-serve the static page, though: connect this repo to an Amplify app and it builds with `amplify.yml`
-(`scripts/amplify-build.mjs`), applies `customHttp.yml` (strict CSP), and calls the API Gateway URL directly.
+serve the static page, though: connect this repo to an Amplify app. `npm run build` leaves exactly the website in
+`dist/` (the Lambda bundles go to `build/lambda/`), so the console defaults work as they are: install `npm ci`,
+build `npm run build`, output directory `dist`. The repo's `amplify.yml` does the same without the Lambda bundling,
+`customHttp.yml` adds the strict CSP, and the page calls the API Gateway URL directly.
 
 1. Deploy the SAM stack with `FrontendOrigin=https://<your-app>.amplify.app` (turns on CORS for that origin).
 2. In Amplify, set the environment variable `API_BASE_URL` to the stack's `ApiBaseUrl` output (not a secret) and redeploy.
@@ -120,7 +122,7 @@ in the AWS account your CLI is signed in to (and prints the origin to add to `Fr
 
 ```powershell
 npm run validate    # typecheck + 80+ tests + secret scan
-npm run build       # bundles dist/<lambda>/index.mjs
+npm run build       # Lambda bundles in build/lambda/<name>/, the website in dist/
 ```
 
 The suite uses a clearly labelled test double for the railway provider (`test/fixtures.ts`) so logic can be

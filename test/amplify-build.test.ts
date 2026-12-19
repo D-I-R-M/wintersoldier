@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 const run = (env: Record<string, string>) => {
   const out = mkdtempSync(join(tmpdir(), "fog-site-"));
   const r = spawnSync(process.execPath, ["scripts/amplify-build.mjs"], {
-    env: { PATH: process.env.PATH ?? "", AMPLIFY_OUT: out, ...env },
+    // API_BASE_URL_FILE points at a missing file unless a test says otherwise, so the committed fallback never leaks in.
+    env: { PATH: process.env.PATH ?? "", AMPLIFY_OUT: out, API_BASE_URL_FILE: join(out, "no-such-file.txt"), ...env },
     encoding: "utf8",
   });
   return { out, status: r.status, stderr: r.stderr };
@@ -24,6 +25,26 @@ describe("amplify build", () => {
     const r = run({ API_BASE_URL: 'https://evil.example"; alert(1);//' });
     expect(r.status).toBe(1);
     expect(r.stderr).toMatch(/API_BASE_URL must look like/);
+  });
+  it("accepts the lower-case variable name too (Linux build hosts are case-sensitive)", () => {
+    const r = run({ api_base_url: "https://abc123.execute-api.ap-south-1.amazonaws.com" });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(r.out, "config.js"), "utf8")).toContain("abc123.execute-api.ap-south-1.amazonaws.com");
+  });
+  it("falls back to deploy/api-base-url.txt when the build environment passes no variable", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fog-base-"));
+    const file = join(dir, "api-base-url.txt");
+    writeFileSync(file, "https://zzz999.execute-api.ap-south-1.amazonaws.com\n");
+    const r = run({ API_BASE_URL_FILE: file });
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(r.out, "config.js"), "utf8")).toContain("zzz999.execute-api.ap-south-1.amazonaws.com");
+    // the environment variable wins over the file
+    const r2 = run({ API_BASE_URL_FILE: file, API_BASE_URL: "https://abc123.execute-api.ap-south-1.amazonaws.com" });
+    expect(readFileSync(join(r2.out, "config.js"), "utf8")).toContain("abc123");
+  });
+  it("the committed fallback file holds a valid API Gateway origin", () => {
+    const v = readFileSync("deploy/api-base-url.txt", "utf8").trim();
+    expect(v).toMatch(/^https:\/\/[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com$/);
   });
   it("still builds, with an empty base, when the variable is unset", () => {
     const r = run({});

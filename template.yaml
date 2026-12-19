@@ -158,7 +158,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref ApiLogs
       Description: Serves the web page and JSON API
-      CodeUri: dist/api
+      CodeUri: build/lambda/api
       Handler: index.handler
       Timeout: 29
       Events:
@@ -185,7 +185,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref IngestLogs
       Description: Polls live running status for watched trains within the provider budget
-      CodeUri: dist/ingest
+      CodeUri: build/lambda/ingest
       Handler: index.handler
       Timeout: 300
       EventInvokeConfig:
@@ -212,7 +212,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref MonitorLogs
       Description: Re-assesses watched journeys and sends alerts through SNS
-      CodeUri: dist/monitor
+      CodeUri: build/lambda/monitor
       Handler: index.handler
       Timeout: 300
       EventInvokeConfig:
@@ -243,7 +243,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref EvaluateLogs
       Description: Nightly scoring of forecasts against reality and model refit
-      CodeUri: dist/evaluate
+      CodeUri: build/lambda/evaluate
       Handler: index.handler
       Timeout: 120
       EventInvokeConfig:

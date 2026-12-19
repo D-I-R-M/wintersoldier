@@ -5,6 +5,6 @@ frontend:
       commands:
         - node scripts/amplify-build.mjs
   artifacts:
-    baseDirectory: dist-web
+    baseDirectory: dist
     files:
       - '**/*'
