@@ -22,7 +22,7 @@ import {
 } from "./store/repos";
 import { addDays, HOUR_MS, isDateString, istDate, MIN_MS } from "./time";
 import type { Journey, LegInput } from "./types";
-import { PAGE } from "./web/page.generated";
+import { ASSETS } from "./web/page.generated";
 
 export interface HttpRequest {
   method: string;
@@ -59,11 +59,12 @@ const journeySchema = adviceSchema.extend({
   email: z.string().trim().toLowerCase().email().max(254),
 });
 
-function secHeaders(nonce?: string): Record<string, string> {
+function secHeaders(): Record<string, string> {
+  // No inline script or style anywhere: the page is static files, so CSP can be strict.
   const csp = [
     "default-src 'none'",
-    `script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}`,
-    `style-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}`,
+    "script-src 'self'",
+    "style-src 'self'",
     "img-src 'self' data:",
     "connect-src 'self'",
     "base-uri 'none'",
@@ -135,13 +136,20 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
   const method = req.method.toUpperCase();
   const path = req.path.replace(/\/+$/, "") || "/";
   try {
-    if (method === "GET" && (path === "/" || path === "/index.html")) {
-      const nonce = randomBytes(16).toString("base64");
-      return {
-        status: 200,
-        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...secHeaders(nonce) },
-        body: PAGE.replaceAll("{{NONCE}}", nonce),
-      };
+    if (method === "GET") {
+      const key = path === "/index.html" ? "/" : path;
+      const asset = key === "/config.js" ? { type: "text/javascript; charset=utf-8", body: 'window.FOG_API_BASE="";\n' } : ASSETS[key];
+      if (asset) {
+        return {
+          status: 200,
+          headers: {
+            "content-type": asset.type,
+            "cache-control": key === "/" || key === "/config.js" ? "no-cache" : "public, max-age=300",
+            ...secHeaders(),
+          },
+          body: asset.body,
+        };
+      }
     }
     if (req.body && req.body.length > MAX_BODY) return json(413, { error: "Request too large" });
 

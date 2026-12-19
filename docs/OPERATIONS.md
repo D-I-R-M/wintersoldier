@@ -52,6 +52,15 @@ Check: `aws ssm get-parameter --name /fogmode/prod/railradar-api-key --query Par
 3. Run the **Deploy** workflow. It uses 1-hour OIDC credentials limited to this repo's `production` environment.
    Tighten the role's resource scopes further for your organisation.
 
+## 6. Amplify front door (optional)
+
+Amplify Hosting serves only the static page; the API stays on API Gateway.
+
+1. Redeploy the stack with `FrontendOrigin=https://<app>.amplify.app` (e.g. `sam deploy ... --parameter-overrides FrontendOrigin=...`).
+2. Amplify console, App settings, Environment variables: `API_BASE_URL` = the stack output `ApiBaseUrl`. Redeploy the app.
+3. If the API is not in `ap-south-1`, edit the region in the `connect-src` of `customHttp.yml`.
+4. Check: the page's status pill shows the live feed age, and the browser console has no CORS or CSP errors.
+
 ## Routine operations
 
 | Task | How |

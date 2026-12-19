@@ -1,0 +1,263 @@
+"use strict";
+(function(){
+var TZ="Asia/Kolkata";
+var $=function(id){return document.getElementById(id)};
+var MAXLEGS=4;
+var legs=[];
+var lastRequest=null;
+
+function h(tag,attrs,children){
+  var el=document.createElement(tag);
+  if(attrs){for(var k in attrs){
+    if(k==="class")el.className=attrs[k];
+    else if(k==="text")el.textContent=attrs[k];
+    else if(k.slice(0,2)==="on")el.addEventListener(k.slice(2),attrs[k]);
+    else if(attrs[k]!==false&&attrs[k]!=null)el.setAttribute(k,attrs[k]===true?"":attrs[k]);
+  }}
+  (children||[]).forEach(function(c){if(c==null)return;el.appendChild(typeof c==="string"?document.createTextNode(c):c)});
+  return el;
+}
+function fmtTime(ms){return new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ms))}
+function fmtDay(ms){return new Intl.DateTimeFormat("en-GB",{timeZone:TZ,weekday:"short",day:"numeric",month:"short"}).format(new Date(ms))}
+function fmtDT(ms){return fmtDay(ms)+" "+fmtTime(ms)}
+function dur(min){var m=Math.round(Math.abs(min)),hh=Math.floor(m/60),r=m%60;return hh?(r?hh+" h "+r+" min":hh+" h"):r+" min"}
+function pct(p){return Math.round(p*100)}
+function istToday(){return new Intl.DateTimeFormat("en-CA",{timeZone:TZ}).format(new Date())}
+function addDays(d,n){var t=new Date(d+"T12:00:00Z");t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)}
+function hhmm(s){if(!s)return null;var p=s.split(":");return +p[0]*60+ +p[1]}
+
+function api(path,opt){
+  opt=opt||{};
+  var o={method:opt.method||"GET",headers:{}};
+  if(opt.body){o.headers["content-type"]="application/json";o.body=JSON.stringify(opt.body)}
+  if(opt.token)o.headers["authorization"]="Bearer "+opt.token;
+  return fetch((window.FOG_API_BASE||"")+path,o).then(function(r){
+    return r.json().catch(function(){return {error:"Unexpected response"}}).then(function(j){
+      if(!r.ok)throw new Error(j.error||("Request failed ("+r.status+")"));
+      return j;
+    });
+  });
+}
+
+/* ---------- storage (best effort) ---------- */
+function store(){try{return JSON.parse(localStorage.getItem("fogmode.journeys")||"[]")}catch(e){return []}}
+function saveStore(v){try{localStorage.setItem("fogmode.journeys",JSON.stringify(v))}catch(e){}}
+
+/* ---------- health ---------- */
+function loadHealth(){
+  api("/api/health").then(function(j){
+    var p=$("health");p.className="pill "+(j.ok?"ok":"warn");
+    var t;
+    if(!j.providerConfigured)t="data provider not configured";
+    else if(j.ingest&&j.ingest.ageMin!=null)t="live feed updated "+(j.ingest.ageMin<2?"just now":dur(j.ingest.ageMin)+" ago");
+    else t="live feed starting up";
+    $("healthTxt").textContent=t;
+    var e=j.model&&j.model.evaluation,n=j.model&&j.model.calibratedSamples;
+    var box=$("acc");box.textContent="";
+    if(e){
+      box.appendChild(h("p",{text:"Latest scored day ("+e.date+"): "+e.samples+" forecasts. Average error "+Math.round(e.maeMin)+" min versus "+Math.round(e.baselineMaeMin)+" min for the naive guess \"tomorrow equals today\". The 80% upper estimate held "+pct(e.coverage80)+"% of the time (target 80%)."}));
+    }else{
+      box.appendChild(h("p",{text:"No forecasts have been scored yet. Accuracy numbers appear here after the first full day of watched journeys."}));
+    }
+    if(n)box.appendChild(h("p",{text:"Model has learned from "+n.lag1+" next-day observations so far."}));
+    if(j.quota&&j.quota.remainingMonth!=null)box.appendChild(h("p",{text:"Data-provider requests left this month: "+j.quota.remainingMonth.toLocaleString("en-IN")+"."}));
+  }).catch(function(){$("health").className="pill warn";$("healthTxt").textContent="backend not reachable"});
+}
+
+/* ---------- legs form ---------- */
+function newLeg(prev){
+  var date=prev&&prev.date?prev.date:addDays(istToday(),1);
+  return {train:"",info:null,from:"",to:"",date:date,err:"",loading:false};
+}
+function renderLegs(){
+  var root=$("legs");root.textContent="";
+  legs.forEach(function(L,i){
+    var nameEl=h("div",{class:"train-name",id:"nm"+i,text:L.loading?"Looking up…":(L.info?L.info.number+" "+L.info.name:"")});
+    var trainIn=h("input",{id:"tn"+i,value:L.train,inputmode:"numeric",autocomplete:"off",placeholder:"e.g. 12303",maxlength:"20","aria-describedby":"nm"+i,
+      onchange:function(e){L.train=e.target.value.trim();lookup(i)}});
+    var opts=function(sel,boarding){
+      return (L.info?L.info.route:[]).map(function(s){
+        var t=boarding?(s.dep?"  dep "+s.dep:""):(s.arr?"  arr "+s.arr:"");
+        return h("option",{value:s.code,selected:s.code===sel,text:s.name+" ("+s.code+")"+t});
+      });
+    };
+    var from=h("select",{id:"fr"+i,disabled:!L.info,"aria-label":"Boarding station for train "+(i+1),onchange:function(e){L.from=e.target.value;suggest(i)}},opts(L.from,true));
+    var to=h("select",{id:"to"+i,disabled:!L.info,"aria-label":"Getting-off station for train "+(i+1),onchange:function(e){L.to=e.target.value;suggest(i+1)}},opts(L.to,false));
+    var date=h("input",{type:"date",id:"dt"+i,value:L.date,onchange:function(e){L.date=e.target.value}});
+    var card=h("div",{class:"card leg"},[
+      h("div",{class:"leg-head"},[h("span",{class:"badge",text:"Train "+(i+1)}),
+        legs.length>2?h("button",{class:"link",type:"button",text:"Remove","aria-label":"Remove train "+(i+1),onclick:function(){legs.splice(i,1);renderLegs()}}):null]),
+      h("div",{class:"grid"},[
+        h("div",{class:"full"},[h("label",{for:"tn"+i,text:"Train number"}),trainIn,nameEl]),
+        h("div",null,[h("label",{for:"fr"+i,text:i===0?"Boarding at":"Changing at"}),from]),
+        h("div",null,[h("label",{for:"to"+i,text:"Getting off at"}),to]),
+        h("div",{class:"full"},[h("label",{for:"dt"+i,text:"Date you board"}),date]),
+      ]),
+      L.err?h("div",{class:"err",role:"alert",text:L.err}):null,
+    ]);
+    root.appendChild(card);
+  });
+  $("addLeg").hidden=legs.length>=MAXLEGS;
+}
+function lookup(i){
+  var L=legs[i];L.err="";L.info=null;
+  if(!/^[0-9A-Za-z_\/-]{1,20}$/.test(L.train)){L.err=L.train?"That does not look like a train number.":"";renderLegs();return}
+  L.loading=true;renderLegs();
+  api("/api/trains/"+encodeURIComponent(L.train)).then(function(info){
+    L.info=info;L.loading=false;
+    var r=info.route;
+    var prev=legs[i-1];
+    var want=prev&&prev.to;
+    var fromCode=want&&r.some(function(s){return s.code===want})?want:r[0].code;
+    L.from=fromCode;
+    var fi=r.findIndex(function(s){return s.code===fromCode});
+    L.to=r[Math.min(r.length-1,Math.max(fi+1,r.length-1))].code;
+    suggest(i);renderLegs();
+  }).catch(function(e){L.loading=false;L.err=e.message;renderLegs()});
+}
+/* Suggest the boarding date of leg i from the arrival of leg i-1 */
+function suggest(i){
+  var L=legs[i],P=legs[i-1];
+  if(!L||!P||!P.info||!L.info)return;
+  var pf=P.info.route.find(function(s){return s.code===P.from}),pt=P.info.route.find(function(s){return s.code===P.to});
+  var lf=L.info.route.find(function(s){return s.code===L.from});
+  if(!pf||!pt||!lf)return;
+  var arrDate=addDays(P.date,(pt.arrDay||1)-(pf.depDay||pf.arrDay||1));
+  var a=hhmm(pt.arr),d=hhmm(lf.dep);
+  L.date=(a!=null&&d!=null&&d<a)?addDays(arrDate,1):arrDate;
+  renderLegs();
+}
+
+/* ---------- results ---------- */
+var CLASS_LABEL={safe:"Looks safe","watch":"Tight","risky":"At risk","likely-miss":"Likely to miss"};
+function verdict(a){
+  var txt={safe:"Good news: every connection looks safe.",watch:"Mostly fine, but one connection is tight.",risky:"Heads up: you are at risk of missing a connection.","likely-miss":"You will most likely miss a connection. See what to take instead."}[a.overall];
+  return h("div",{class:"verdict v-"+a.overall,role:"status",text:txt});
+}
+function timeline(c){
+  var r=c.risk,arr=c.arriving.to.schedMs,dep=c.departing.from.schedMs;
+  var xs=[arr,r.arrivalP50Ms,r.arrivalP90Ms,dep,r.departureP50Ms];
+  var lo=Math.min.apply(null,xs)-20*60000,hi=Math.max.apply(null,xs)+20*60000;
+  var pos=function(t){return Math.max(0,Math.min(100,(t-lo)/(hi-lo)*100))};
+  var el=h("div",{class:"tl",role:"img","aria-label":"Timeline: you arrive about "+fmtTime(r.arrivalP50Ms)+", the connecting train leaves "+fmtTime(r.departureP50Ms)});
+  el.appendChild(h("div",{class:"tl-axis"}));
+  var band=h("div",{class:"tl-band"});band.style.setProperty("--l",pos(r.arrivalP50Ms)+"%");band.style.setProperty("--w",Math.max(1,pos(r.arrivalP90Ms)-pos(r.arrivalP50Ms))+"%");el.appendChild(band);
+  var m=function(cls,t,top,bot){var e=h("div",{class:"tl-mark "+cls},[h("b",{text:top}),bot]);e.style.setProperty("--l",pos(t)+"%");return e};
+  el.appendChild(m("arr",arr,fmtTime(arr),"scheduled"));
+  var ex=m("exp",r.arrivalP50Ms,fmtTime(r.arrivalP50Ms),"expected");ex.style.top="0";el.appendChild(ex);
+  var d=h("div",{class:"tl-dep"});d.style.setProperty("--l",pos(dep)+"%");el.appendChild(d);
+  var dl=h("div",{class:"tl-lab",text:"departs "+fmtTime(dep)});dl.style.setProperty("--l",pos(dep)+"%");el.appendChild(dl);
+  return el;
+}
+function altBlock(a,rec){
+  return h("div",{class:"alt"+(rec?" rec":"")},[
+    rec?h("div",{class:"rec-tag",text:"Recommended"}):null,
+    h("div",{class:"t"},[h("span",{class:"mono",text:a.train})," "+a.trainName+" from "+a.boardStation.name]),
+    h("div",{class:"m",text:(a.kind==="earlier-first-leg"?"Leave earlier: departs ":"Departs ")+fmtDT(a.depSchedMs)+" · "+pct(a.pCatch)+"% chance you make it"}),
+    h("div",{class:"m",text:"Reaches "+a.alightStation.name+" around "+fmtDT(a.arrivalP50Ms)+" (80% sure by "+fmtTime(a.arrivalP80Ms)+")"+(a.confidence==="low"?" · low confidence":"")}),
+  ]);
+}
+function connCard(c){
+  var r=c.risk;
+  var card=h("div",{class:"card c-"+r.class},[
+    h("div",{class:"conn-top"},[
+      h("div",null,[h("h3",{text:"Change at "+c.station.name}),
+        h("div",{class:"muted",text:c.arriving.train+" "+c.arriving.trainName+" → "+c.departing.train+" "+c.departing.trainName})]),
+      h("div",{class:"pct","aria-label":pct(r.pMiss)+" percent chance of missing"},[document.createTextNode(pct(r.pMiss)+"%"),h("small",{text:"chance you miss it · "+CLASS_LABEL[r.class]})]),
+    ]),
+    (function(){var b=h("div",{class:"bar"},[h("i")]);b.firstChild.style.setProperty("--w",Math.max(2,pct(r.pMiss))+"%");return b})(),
+    h("p",{text:c.headline,class:"conn-head"}),
+    timeline(c),
+    h("div",{class:"legend"},[
+      (function(){var s=h("span",{text:"scheduled arrival"});s.style.setProperty("--c","var(--muted)");return s})(),
+      (function(){var s=h("span",{text:"expected arrival (50%)"});s.style.setProperty("--c","var(--risky)");return s})(),
+      (function(){var s=h("span",{text:"likely worst case (90%)"});s.style.setProperty("--c","color-mix(in srgb,var(--risky) 30%,transparent)");return s})(),
+      (function(){var s=h("span",{text:"connecting train leaves"});s.style.setProperty("--c","var(--accent)");return s})(),
+    ]),
+  ]);
+  if(c.reasons.length){card.appendChild(h("ul",{class:"why"},c.reasons.map(function(t){return h("li",{text:t})})))}
+  if(c.recommendation){
+    card.appendChild(h("h3",{text:"What to take instead",class:"alt-h"}));
+    card.lastChild.style.marginTop="14px";
+    card.appendChild(altBlock(c.recommendation,true));
+    c.alternatives.filter(function(a){return a!==c.recommendation&&!(a.train===c.recommendation.train&&a.date===c.recommendation.date)}).slice(0,2).forEach(function(a){card.appendChild(altBlock(a,false))});
+    card.appendChild(h("div",{class:"hint",text:"Check ticket validity, refund rules and seat availability before switching. Fog Mode does not check them."}));
+  }else if(r.class!=="safe"){
+    card.appendChild(h("div",{class:"hint",text:c.alternatives.length?"None of the alternatives we found is clearly better than your plan.":"No better alternative was found in the timetable data we could reach."}));
+  }
+  return card;
+}
+function renderResult(a,who){
+  var root=$("result");root.textContent="";
+  root.appendChild(verdict(a));
+  a.connections.forEach(function(c){root.appendChild(connCard(c))});
+  var foot=h("div",{class:"notes"});
+  var cl=a.confidence;
+  foot.appendChild(h("div",{class:"conf",text:"Confidence: "+cl+(cl==="low"?" (little recent running data for at least one train yet)":"")+". Generated "+fmtDT(a.generatedAt)+" IST."}));
+  a.notes.forEach(function(n){foot.appendChild(h("div",{text:"• "+n}))});
+  root.appendChild(foot);
+  $("watchBox").hidden=!!who;
+  root.scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"});
+}
+
+function collect(){
+  var out=[];
+  for(var i=0;i<legs.length;i++){
+    var L=legs[i];
+    if(!L.info){throw new Error("Enter a valid train number for train "+(i+1)+".")}
+    if(!L.date){throw new Error("Pick the boarding date for train "+(i+1)+".")}
+    out.push({train:L.info.number,from:L.from,to:L.to,date:L.date});
+  }
+  return out;
+}
+function go(){
+  $("formErr").textContent="";
+  var legsReq;
+  try{legsReq=collect()}catch(e){$("formErr").textContent=e.message;return}
+  var min=+$("minT").value;
+  lastRequest={legs:legsReq,minTransferMin:min};
+  var btn=$("go");btn.disabled=true;
+  var res=$("result");res.textContent="";
+  res.appendChild(h("div",{class:"card"},[h("span",{class:"spin"}),"Reading today's running status, delay history and the fog forecast…"]));
+  api("/api/advice",{method:"POST",body:lastRequest}).then(function(a){renderResult(a)}).catch(function(e){
+    res.textContent="";$("formErr").textContent=e.message;
+  }).then(function(){btn.disabled=false});
+}
+
+/* ---------- watching ---------- */
+function watch(){
+  var msg=$("watchMsg");msg.className="hint";msg.textContent="";
+  var email=$("email").value.trim();
+  if(!lastRequest){msg.textContent="Check your connections first.";return}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){msg.className="err";msg.textContent="Enter a valid e-mail address.";return}
+  var b=$("watch");b.disabled=true;
+  api("/api/journeys",{method:"POST",body:{legs:lastRequest.legs,minTransferMin:lastRequest.minTransferMin,email:email}}).then(function(j){
+    var s=store();s.push({id:j.id,token:j.token,label:lastRequest.legs.map(function(l){return l.train}).join(" → "),date:lastRequest.legs[0].date});saveStore(s);
+    msg.textContent="Watching. Open the confirmation e-mail from AWS Notifications and click Confirm subscription; alerts start after that. (Check spam.)";
+    renderMine();
+  }).catch(function(e){msg.className="err";msg.textContent=e.message}).then(function(){b.disabled=false});
+}
+function renderMine(){
+  var s=store(),box=$("mine"),list=$("mineList");
+  list.textContent="";box.hidden=s.length===0;
+  s.forEach(function(j,idx){
+    var row=h("div",{class:"row",},[
+      h("div",null,[h("b",{class:"mono",text:j.label}),h("div",{class:"muted",text:"first train on "+j.date})]),
+      h("button",{type:"button",text:"Check now",onclick:function(){
+        api("/api/journeys/"+encodeURIComponent(j.id),{token:j.token}).then(function(r){renderResult(r.advice,true)}).catch(function(e){$("formErr").textContent=e.message});
+      }}),
+      h("button",{type:"button",text:"Stop watching",onclick:function(){
+        api("/api/journeys/"+encodeURIComponent(j.id),{method:"DELETE",token:j.token}).catch(function(){}).then(function(){var a=store();a.splice(idx,1);saveStore(a);renderMine()});
+      }}),
+    ]);
+    list.appendChild(row);
+  });
+}
+
+/* ---------- boot ---------- */
+legs=[newLeg(),newLeg()];
+renderLegs();renderMine();loadHealth();
+$("addLeg").addEventListener("click",function(){if(legs.length<MAXLEGS){legs.push(newLeg(legs[legs.length-1]));renderLegs()}});
+$("go").addEventListener("click",go);
+$("watch").addEventListener("click",watch);
+})();

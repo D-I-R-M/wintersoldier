@@ -1,0 +1,14 @@
+customHeaders:
+  - pattern: '**/*'
+    headers:
+      - key: Content-Security-Policy
+        # Change the region in connect-src if the API is not in ap-south-1.
+        value: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.execute-api.ap-south-1.amazonaws.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+      - key: X-Content-Type-Options
+        value: nosniff
+      - key: Referrer-Policy
+        value: no-referrer
+      - key: Permissions-Policy
+        value: geolocation=(), camera=(), microphone=()
+      - key: Strict-Transport-Security
+        value: max-age=63072000; includeSubDomains

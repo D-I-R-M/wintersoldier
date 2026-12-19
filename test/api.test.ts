@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { handleRequest, type HttpRequest } from "../src/api";
 import { putJourney } from "../src/store/repos";
-import { PAGE } from "../src/web/page.generated";
+import { ASSETS } from "../src/web/page.generated";
 import { HOUR_MS, addDays, istMidnight } from "../src/time";
 import { FakeRail, NOW, TODAY, mkDeps, seedQuota, worldWithLateA } from "./fixtures";
 
@@ -20,27 +20,34 @@ async function setup(rail: FakeRail | null = worldWithLateA()) {
   return { ...m, call };
 }
 
-describe("page", () => {
-  it("generated page is in sync with src/web/index.html", () => {
-    const html = readFileSync(new URL("../src/web/index.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-    expect(PAGE).toBe(html);
+describe("static web files", () => {
+  const read = (f: string) => readFileSync(new URL(`../src/web/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  it("generated assets are in sync with src/web", () => {
+    expect(ASSETS["/"]!.body).toBe(read("index.html"));
+    expect(ASSETS["/app.css"]!.body).toBe(read("app.css"));
+    expect(ASSETS["/app.js"]!.body).toBe(read("app.js"));
   });
-  it("serves HTML with a per-request CSP nonce and security headers", async () => {
+  it("serves the page, script and styles with a strict CSP and no inline allowance", async () => {
     const { call } = await setup();
-    const a = await call("GET", "/");
-    const b = await call("GET", "/");
-    expect(a.status).toBe(200);
-    expect(a.headers["content-type"]).toContain("text/html");
-    const nonce = /nonce-([A-Za-z0-9+/=]+)/.exec(a.headers["content-security-policy"]!)![1]!;
-    expect(a.body).toContain(`nonce="${nonce}"`);
-    expect(a.body).not.toContain("{{NONCE}}");
-    expect(a.headers["content-security-policy"]).not.toContain("unsafe-inline");
-    expect(a.headers["x-content-type-options"]).toBe("nosniff");
-    expect(b.headers["content-security-policy"]).not.toBe(a.headers["content-security-policy"]);
+    for (const [path, type] of [["/", "text/html"], ["/app.js", "text/javascript"], ["/app.css", "text/css"], ["/config.js", "text/javascript"]] as const) {
+      const r = await call("GET", path);
+      expect(r.status, path).toBe(200);
+      expect(r.headers["content-type"]).toContain(type);
+      const csp = r.headers["content-security-policy"]!;
+      expect(csp).toContain("script-src 'self'");
+      expect(csp).not.toContain("unsafe-inline");
+      expect(csp).not.toContain("nonce");
+      expect(r.headers["x-content-type-options"]).toBe("nosniff");
+    }
+    expect((await call("GET", "/config.js")).body).toContain('FOG_API_BASE=""');
+    expect((await call("GET", "/index.html")).body).toBe((await call("GET", "/")).body);
   });
-  it("uses no inline event handlers or style attributes (CSP-safe)", () => {
-    expect(PAGE).not.toMatch(/\son[a-z]+=/);
-    expect(PAGE).not.toMatch(/\sstyle="/);
+  it("has no inline script, style, or event handlers (CSP-safe)", () => {
+    const html = ASSETS["/"]!.body;
+    expect(html).not.toMatch(/<script(?![^>]*\ssrc=)[^>]*>/);
+    expect(html).not.toMatch(/<style/);
+    expect(html).not.toMatch(/\son[a-z]+=/);
+    expect(html).not.toMatch(/\sstyle="/);
   });
 });
 

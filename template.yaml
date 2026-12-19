@@ -31,6 +31,13 @@ Parameters:
     Default: 15
     MinValue: 1
     Description: Cap on watched journeys, sized to the provider quota (see docs/OPERATIONS.md).
+  FrontendOrigin:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(https://[a-z0-9.-]+)?$"
+    Description: >
+      Optional. Origin of a separately hosted front end (e.g. https://wintersoldier.amplify.app). When set, the API
+      allows cross-origin calls from it (CORS). Leave empty when using only the API's own URL.
   ProviderQuotaAlarmThreshold:
     Type: Number
     Default: 1500
@@ -38,6 +45,7 @@ Parameters:
 
 Conditions:
   HasOpsEmail: !Not [!Equals [!Ref OpsEmail, ""]]
+  HasFrontend: !Not [!Equals [!Ref FrontendOrigin, ""]]
 
 Globals:
   Function:
@@ -122,6 +130,13 @@ Resources:
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
+      CorsConfiguration: !If
+        - HasFrontend
+        - AllowOrigins: [!Ref FrontendOrigin]
+          AllowHeaders: [content-type, authorization]
+          AllowMethods: [GET, POST, DELETE, OPTIONS]
+          MaxAge: 600
+        - !Ref AWS::NoValue
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
@@ -355,6 +370,9 @@ Resources:
       AlarmActions: [!Ref OpsTopic]
 
 Outputs:
+  ApiBaseUrl:
+    Description: Origin of the API; set this as API_BASE_URL in AWS Amplify when hosting the page there
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
   AppUrl:
     Description: Open this in a browser
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/"

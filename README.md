@@ -91,6 +91,17 @@ Full runbook with checks at each step: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 4. Open the `AppUrl` output, check the status pill, create a journey.
 5. (Optional) `deploy/github-oidc.yaml` + the `Deploy` workflow for keyless CI/CD.
 
+## Hosting the page on AWS Amplify (optional front door)
+
+The backend (Lambda, DynamoDB, SNS, EventBridge) is deployed by SAM; **Amplify Hosting cannot run it**. It can
+serve the static page, though: connect this repo to an Amplify app and it builds with `amplify.yml`
+(`scripts/amplify-build.mjs`), applies `customHttp.yml` (strict CSP), and calls the API Gateway URL directly.
+
+1. Deploy the SAM stack with `FrontendOrigin=https://<your-app>.amplify.app` (turns on CORS for that origin).
+2. In Amplify, set the environment variable `API_BASE_URL` to the stack's `ApiBaseUrl` output (not a secret) and redeploy.
+
+Until step 2 the Amplify page loads but reports "backend not reachable".
+
 ## Built for long-term running
 
 * **Quota governor**: the provider's monthly quota is spread over the days left, with a reserve for user
