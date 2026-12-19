@@ -182,8 +182,13 @@ function connCard(c){
     card.appendChild(altBlock(c.recommendation,true));
     c.alternatives.filter(function(a){return a!==c.recommendation&&!(a.train===c.recommendation.train&&a.date===c.recommendation.date)}).slice(0,2).forEach(function(a){card.appendChild(altBlock(a,false))});
     card.appendChild(h("div",{class:"hint",text:"Check ticket validity, refund rules and seat availability before switching. Fog Mode does not check them."}));
+  }else if(r.class==="watch"&&c.alternatives.length){
+    card.appendChild(h("h3",{text:"Safer backups if you would rather not risk it",class:"alt-h"}));
+    card.lastChild.style.marginTop="14px";
+    c.alternatives.slice(0,3).forEach(function(a){card.appendChild(altBlock(a,false))});
+    card.appendChild(h("div",{class:"hint",text:"Your plan is probably fine. These are only for peace of mind. Check ticket validity and seat availability first; Fog Mode does not."}));
   }else if(r.class!=="safe"){
-    card.appendChild(h("div",{class:"hint",text:c.alternatives.length?"None of the alternatives we found is clearly better than your plan.":"No better alternative was found in the timetable data we could reach."}));
+    card.appendChild(h("div",{class:"hint",text:c.alternatives.length?"None of the alternatives we checked is clearly better than your plan.":"No alternative train could be confirmed (see the data notes below, if any)."}));
   }
   return card;
 }

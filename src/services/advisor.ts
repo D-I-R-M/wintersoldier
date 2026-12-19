@@ -8,6 +8,7 @@ import { addDays, dowOf, istMidnight, MIN_MS, parseHHmm } from "../time";
 import type { Db } from "../store/db";
 import { cacheGet, cachePut, getCalibration, logPrediction } from "../store/repos";
 import type { Calibration, LegInput, TrainBetweenEntry, TrainSchedule } from "../types";
+import { BudgetExceededError } from "./governor";
 import { DataUnavailableError, SignalLoader, UnknownTrainError } from "./signals";
 
 export class ValidationError extends Error {
@@ -148,10 +149,11 @@ export function resolveLeg(schedule: TrainSchedule, leg: LegInput) {
   return { boardIdx: bi, alightIdx: ai, startDate };
 }
 
-export async function buildLegPlan(ctx: AdvisorCtx, leg: LegInput): Promise<LegPlan> {
+/** `candidate` plans (alternatives) skip the rake lookup to save provider requests; the main legs always use it. */
+export async function buildLegPlan(ctx: AdvisorCtx, leg: LegInput, opts: { candidate?: boolean } = {}): Promise<LegPlan> {
   const schedule = await ctx.loader.schedule(leg.train);
   const { boardIdx, alightIdx, startDate } = resolveLeg(schedule, leg);
-  const signals = await ctx.loader.signalsFor(schedule, startDate);
+  const signals = await ctx.loader.signalsFor(schedule, startDate, { rake: !opts.candidate });
   const prediction = predictTrain({ schedule, startDate, now: ctx.now, signals, cals: ctx.cals });
   const st = prediction.stops;
   const plan: LegPlan = {
@@ -325,6 +327,11 @@ async function betweenCached(ctx: AdvisorCtx, from: string, to: string, date: st
     return r;
   } catch (e) {
     log.warn("between lookup failed", { from, to, date, ...errInfo(e) });
+    ctx.loader.note(
+      e instanceof BudgetExceededError
+        ? "Alternative trains could not be searched: today's allowance of live data-provider requests is used up. Try again tomorrow."
+        : "Alternative trains could not be searched because the data provider did not answer.",
+    );
     return [];
   }
 }
@@ -353,12 +360,12 @@ async function laterTrains(ctx: AdvisorCtx, A: LegPlan, B: LegPlan, risk: Connec
     .filter((c) => c.e.trainNumber !== B.leg.train)
     .filter((c) => c.depMs >= earliest && c.depMs <= B.schedBoard + 20 * 3600_000)
     .sort((a, b) => a.depMs - b.depMs)
-    .slice(0, 5);
+    .slice(0, 3);
   const aStop = A.prediction.stops[A.alightIdx]!;
   const out: AlternativeView[] = [];
   for (const c of picks) {
     try {
-      const plan = await buildLegPlan(ctx, { train: c.e.trainNumber, from: Y, to: Z, date: c.date });
+      const plan = await buildLegPlan(ctx, { train: c.e.trainNumber, from: Y, to: Z, date: c.date }, { candidate: true });
       if (plan.prediction.cancelled) continue;
       const bStop = plan.prediction.stops[plan.boardIdx]!;
       const zStop = plan.prediction.stops[plan.alightIdx]!;
@@ -387,7 +394,9 @@ async function laterTrains(ctx: AdvisorCtx, A: LegPlan, B: LegPlan, risk: Connec
         summary: `Take ${plan.schedule.number} ${plan.schedule.name} from ${bStop.name}`,
       });
     } catch (e) {
-      if (!(e instanceof ValidationError || e instanceof UnknownTrainError || e instanceof DataUnavailableError)) {
+      if (e instanceof DataUnavailableError) {
+        ctx.loader.note("Some alternative trains could not be evaluated because their data was unavailable (provider allowance or error).");
+      } else if (!(e instanceof ValidationError || e instanceof UnknownTrainError)) {
         log.warn("candidate evaluation failed", { train: c.e.trainNumber, ...errInfo(e) });
       }
     }
@@ -408,11 +417,11 @@ async function earlierFirstLeg(ctx: AdvisorCtx, A: LegPlan, B: LegPlan, minTrans
     .filter((c) => c.depMs >= ctx.now + 60 * MIN_MS && c.depMs < A.schedBoard)
     .filter((c) => c.arrMs <= bBoard.schedDep - (minTransfer + 45) * MIN_MS)
     .sort((a, b) => b.depMs - a.depMs) // latest earlier departure first (least disruption)
-    .slice(0, 3);
+    .slice(0, 2);
   const out: AlternativeView[] = [];
   for (const c of picks) {
     try {
-      const plan = await buildLegPlan(ctx, { train: c.e.trainNumber, from: X, to: Y, date: c.date });
+      const plan = await buildLegPlan(ctx, { train: c.e.trainNumber, from: X, to: Y, date: c.date }, { candidate: true });
       if (plan.prediction.cancelled) continue;
       const aStop = plan.prediction.stops[plan.alightIdx]!;
       const r = connectionRisk({
@@ -442,7 +451,9 @@ async function earlierFirstLeg(ctx: AdvisorCtx, A: LegPlan, B: LegPlan, minTrans
         summary: `Leave earlier on ${plan.schedule.number} ${plan.schedule.name} from ${fromStop.name}, then keep ${B.schedule.number}`,
       });
     } catch (e) {
-      if (!(e instanceof ValidationError || e instanceof UnknownTrainError || e instanceof DataUnavailableError)) {
+      if (e instanceof DataUnavailableError) {
+        ctx.loader.note("Some alternative trains could not be evaluated because their data was unavailable (provider allowance or error).");
+      } else if (!(e instanceof ValidationError || e instanceof UnknownTrainError)) {
         log.warn("early candidate failed", { train: c.e.trainNumber, ...errInfo(e) });
       }
     }
@@ -450,9 +461,12 @@ async function earlierFirstLeg(ctx: AdvisorCtx, A: LegPlan, B: LegPlan, minTrans
   return out;
 }
 
-/** Pick the alternative most worth acting on, or null when the original plan is fine. */
+/**
+ * Pick the alternative most worth acting on, or null. A tight-but-probably-fine connection ("watch") gets
+ * no recommendation: alternatives are listed as backups so the rider is not told to abandon a plan that works.
+ */
 export function recommend(alts: AlternativeView[], risk: ConnectionRisk): AlternativeView | null {
-  if (risk.riskClass === "safe" || alts.length === 0) return null;
+  if (risk.riskClass === "safe" || risk.riskClass === "watch" || alts.length === 0) return null;
   const solid = alts.filter((a) => a.pCatch >= 0.85).sort((a, b) => a.arrivalP80Ms - b.arrivalP80Ms);
   if (solid.length) return solid[0]!;
   const best = [...alts].sort((a, b) => b.pCatch - a.pCatch)[0]!;

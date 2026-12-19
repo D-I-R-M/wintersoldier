@@ -102,6 +102,9 @@ serve the static page, though: connect this repo to an Amplify app and it builds
 
 Until step 2 the Amplify page loads but reports "backend not reachable".
 
+No GitHub connection? `scripts/amplify-deploy.ps1 -Region <region>` zip-deploys the same static site to an Amplify app
+in the AWS account your CLI is signed in to (and prints the origin to add to `FrontendOrigin`).
+
 ## Built for long-term running
 
 * **Quota governor**: the provider's monthly quota is spread over the days left, with a reserve for user

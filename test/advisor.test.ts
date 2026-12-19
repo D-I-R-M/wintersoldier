@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { advise, makeCtx, ValidationError } from "../src/services/advisor";
+import { advise, makeCtx, recommend, ValidationError } from "../src/services/advisor";
+import { BudgetedRail } from "../src/services/governor";
 import { DataUnavailableError, SignalLoader } from "../src/services/signals";
 import { MemoryDb } from "../src/store/db";
 import { predictionsForDate } from "../src/store/repos";
@@ -119,6 +120,36 @@ describe("advise", () => {
     const first = rail.calls.length;
     await run(rail, new FakeWeather(), { logPredictions: false, alternatives: true }, legs(), db);
     expect(rail.calls.length).toBe(first);
+  });
+});
+
+describe("when the provider allowance runs out", () => {
+  it("says the alternative search could not run instead of claiming there are none", async () => {
+    const rail = worldWithLateA();
+    const db = new MemoryDb(() => NOW);
+    await seedQuota(db);
+    // warm the caches so only the alternative search needs fresh provider calls
+    await run(rail, new FakeWeather(), { logPredictions: false, alternatives: false }, legs(), db);
+    const budgeted = new BudgetedRail(rail, db, "ondemand", 0, () => NOW);
+    const loader = new SignalLoader(db, budgeted, new FakeWeather(), NOW);
+    const ctx = await makeCtx(db, testConfig, budgeted, loader, NOW, { logPredictions: false, alternatives: true });
+    const advice = await advise(ctx, { legs: legs(), minTransferMin: 20 });
+    expect(advice.connections[0]!.alternatives).toHaveLength(0);
+    expect(advice.notes.join(" ")).toMatch(/Alternative trains could not be searched/);
+    expect(advice.notes.join(" ")).toMatch(/allowance/);
+  });
+});
+
+describe("recommend", () => {
+  const alt = { kind: "later-train", train: "T", pCatch: 0.95, arrivalP80Ms: 1 } as never;
+  const risk = (c: string, p: number) => ({ riskClass: c, pMiss: p, pCatch: 1 - p }) as never;
+  it("does not tell the rider to abandon a plan that is probably fine", () => {
+    expect(recommend([alt], risk("watch", 0.25))).toBeNull();
+    expect(recommend([alt], risk("safe", 0.02))).toBeNull();
+  });
+  it("recommends a solid alternative when the connection is at real risk", () => {
+    expect(recommend([alt], risk("risky", 0.45))).toBe(alt);
+    expect(recommend([alt], risk("likely-miss", 0.9))).toBe(alt);
   });
 });
 

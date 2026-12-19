@@ -3,7 +3,7 @@ import type { RailProvider } from "../providers/types";
 import type { LiveRun, TrainBetweenEntry, TrainSchedule } from "../types";
 import { daysBetween, istDate } from "../time";
 import type { Db } from "../store/db";
-import { getProviderQuota, getSpendToday, recordSpend, type SpendKind } from "../store/repos";
+import { getProviderQuota, getSpendToday, listWatch, recordSpend, type SpendKind } from "../store/repos";
 
 /** Thrown when the day's call allowance for this traffic class is used up. Callers fall back to cached data. */
 export class BudgetExceededError extends Error {
@@ -41,15 +41,22 @@ export async function budgetState(db: Db, cfg: Config, now: number): Promise<Bud
   const remaining = q?.remainingMonth ?? 600;
   const today = istDate(now);
   const days = Math.max(1, daysBetween(today, nextReset(today, cfg.quotaResetDay)));
-  const perDay = Math.floor(remaining / days);
-  const onDemandDaily = Math.min(cfg.onDemandDailyCap, Math.floor((perDay * cfg.onDemandReservePct) / 100));
-  const ingestDaily = Math.max(0, perDay - onDemandDaily);
   const spent = await getSpendToday(db, now);
+  // The provider's "remaining" already excludes today's calls; add them back so the day's allowance stays
+  // fixed while we spend it instead of shrinking (and being subtracted a second time below).
+  const perDay = Math.floor((remaining + spent.ingest + spent.ondemand) / days);
+  const reserve = Math.min(cfg.onDemandDailyCap, Math.floor((perDay * cfg.onDemandReservePct) / 100));
+  const ingestDaily = Math.max(0, perDay - reserve);
+  // With nothing being watched the polling allowance would go unused, so lend it to on-demand checks.
+  const idle = (await listWatch(db, now)).length === 0;
+  const onDemandDaily = idle ? Math.min(cfg.onDemandDailyCap, perDay) : reserve;
+  // Once journeys are watched, whatever on-demand borrowed beyond its reserve comes off the polling allowance.
+  const borrowed = Math.max(0, spent.ondemand - reserve);
   return {
     remainingMonth: q?.remainingMonth ?? null,
     limitMonth: q?.limitMonth ?? null,
     dailyAllowance: perDay,
-    ingestLeft: Math.max(0, ingestDaily - spent.ingest),
+    ingestLeft: Math.max(0, ingestDaily - spent.ingest - (idle ? 0 : borrowed)),
     onDemandLeft: Math.max(0, onDemandDaily - spent.ondemand),
     daysUntilReset: days,
   };

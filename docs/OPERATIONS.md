@@ -75,6 +75,20 @@ matching parameters, for example a 500 request plan:
 The governor spends the remaining quota evenly over the days left and degrades to cached data (with a note on
 the response) when the day's allowance is gone.
 
+### Amplify troubleshooting: the site returns 404 "Not Found" after a successful build
+
+A successful build with a 404 means Amplify published a folder that has no `index.html`. Check, in order:
+
+1. App settings, **Build settings**: the build specification must be this repo's `amplify.yml`
+   (`node scripts/amplify-build.mjs`, `baseDirectory: dist-web`). A spec saved in the console (for example
+   `baseDirectory: dist`, `build` or `.next`) can override the file; replace it with the repo's, or clear it.
+2. The build log: the Build phase must print `site assembled in dist-web/`, and the Deploy phase must list
+   `index.html`, `app.js`, `app.css`, `config.js`.
+3. App settings, General: the platform must be a plain static **Web** app, not a server-rendered one.
+4. Rewrites and redirects: remove any rule that rewrites every path.
+5. Branch: the domain must belong to the branch that built (`main`).
+6. Environment variables: `API_BASE_URL` (see step 2 above), then Redeploy this version.
+
 ## Routine operations
 
 | Task | How |

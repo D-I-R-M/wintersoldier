@@ -20,6 +20,8 @@ import {
   putJourney,
   putSchedule,
   recordProviderQuota,
+  recordSpend,
+  syncWatch,
 } from "../src/store/repos";
 import { HOUR_MS, addDays, istMidnight } from "../src/time";
 import type { Journey } from "../src/types";
@@ -52,13 +54,41 @@ describe("governor", () => {
     expect(nextReset("2026-12-15", 15)).toBe("2027-01-15");
     expect(nextReset("2026-12-31", 28)).toBe("2027-01-28");
   });
-  it("spreads the remaining quota over the days left and reserves a share for users", async () => {
+  it("spreads the quota over the days left and reserves a share for users while journeys are watched", async () => {
     const db = new MemoryDb(() => NOW);
     await recordProviderQuota(db, { limitMonth: 30000, remainingMonth: 2300, observedAt: NOW });
+    await syncWatch(db, new Map([["12001", { priority: 0, intervalMin: 30, reasons: ["journey"], dates: [] }]]), NOW);
     const st = await budgetState(db, testConfig, NOW); // 23 days to Jan 1
     expect(st.dailyAllowance).toBe(100);
     expect(st.onDemandLeft).toBe(30);
     expect(st.ingestLeft).toBe(70);
+  });
+  it("lends the idle polling allowance to on-demand checks when nothing is watched", async () => {
+    const db = new MemoryDb(() => NOW);
+    await recordProviderQuota(db, { limitMonth: 30000, remainingMonth: 2300, observedAt: NOW });
+    const st = await budgetState(db, testConfig, NOW);
+    expect(st.onDemandLeft).toBe(100);
+  });
+  it("keeps the day's allowance fixed while it is being spent", async () => {
+    const db = new MemoryDb(() => NOW);
+    await recordProviderQuota(db, { limitMonth: 30000, remainingMonth: 2300, observedAt: NOW });
+    const before = await budgetState(db, testConfig, NOW);
+    // 10 calls made today: the provider now reports 10 fewer remaining
+    await recordSpend(db, "ondemand", NOW, 10);
+    await recordProviderQuota(db, { limitMonth: 30000, remainingMonth: 2290, observedAt: NOW });
+    const after = await budgetState(db, testConfig, NOW);
+    expect(after.dailyAllowance).toBe(before.dailyAllowance);
+    expect(after.onDemandLeft).toBe(before.onDemandLeft - 10);
+  });
+  it("charges on-demand borrowing against polling once journeys are watched", async () => {
+    const db = new MemoryDb(() => NOW);
+    await recordProviderQuota(db, { limitMonth: 30000, remainingMonth: 2300, observedAt: NOW });
+    await recordSpend(db, "ondemand", NOW, 50); // borrowed 20 beyond the 30 reserve while idle
+    await syncWatch(db, new Map([["12001", { priority: 0, intervalMin: 30, reasons: ["j"], dates: [] }]]), NOW);
+    const st = await budgetState(db, testConfig, NOW);
+    // allowance = (2300 remaining + 50 spent today) / 23 days = 102; reserve 30; polling 72, minus 20 borrowed
+    expect(st.dailyAllowance).toBe(102);
+    expect(st.ingestLeft).toBe(72 - 20);
   });
   it("is cautious before the provider has reported any quota", async () => {
     const st = await budgetState(new MemoryDb(() => NOW), testConfig, NOW);

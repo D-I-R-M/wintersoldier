@@ -55,7 +55,7 @@ export class SignalLoader {
     private readonly opts: LoaderOptions = { liveMaxAgeMin: 45 },
   ) {}
 
-  private note(s: string) {
+  note(s: string) {
     if (!this.notes.includes(s)) this.notes.push(s);
   }
 
@@ -145,7 +145,7 @@ export class SignalLoader {
   }
 
   /** Signals for predicting the run of `schedule` that starts on `startDate`. */
-  async signalsFor(schedule: TrainSchedule, startDate: string): Promise<Signals> {
+  async signalsFor(schedule: TrainSchedule, startDate: string, opts: { rake?: boolean } = {}): Promise<Signals> {
     const no = schedule.number;
     const today = istDate(this.now);
 
@@ -163,7 +163,7 @@ export class SignalLoader {
     const history = await getHistory(this.db, no, startDate);
 
     let rakeRun: LiveRun | null = null;
-    if (schedule.returnTrain && (!liveRun || liveRun.startDate !== startDate)) {
+    if (opts.rake !== false && schedule.returnTrain && (!liveRun || liveRun.startDate !== startDate)) {
       rakeRun = await this.currentRun(schedule.returnTrain);
     }
 

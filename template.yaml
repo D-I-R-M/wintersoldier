@@ -34,10 +34,11 @@ Parameters:
   FrontendOrigin:
     Type: String
     Default: ""
-    AllowedPattern: "^(https://[a-z0-9.-]+)?$"
+    AllowedPattern: "^(https://[a-z0-9.-]+(,https://[a-z0-9.-]+)*)?$"
     Description: >
-      Optional. Origin of a separately hosted front end (e.g. https://wintersoldier.amplify.app). When set, the API
-      allows cross-origin calls from it (CORS). Leave empty when using only the API's own URL.
+      Optional. One or more comma-separated origins of separately hosted front ends (e.g.
+      https://wintersoldier.amplify.app,https://main.d1abc.amplifyapp.com). When set, the API allows
+      cross-origin calls from them (CORS). Leave empty when using only the API's own URL.
   ProviderQuotaAlarmThreshold:
     Type: Number
     Default: 1500
@@ -132,7 +133,7 @@ Resources:
     Properties:
       CorsConfiguration: !If
         - HasFrontend
-        - AllowOrigins: [!Ref FrontendOrigin]
+        - AllowOrigins: !Split [",", !Ref FrontendOrigin]
           AllowHeaders: [content-type, authorization]
           AllowMethods: [GET, POST, DELETE, OPTIONS]
           MaxAge: 600
