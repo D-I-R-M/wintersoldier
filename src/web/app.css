@@ -63,21 +63,27 @@ button[disabled]{opacity:.55;cursor:not-allowed}
 .bar{height:8px;border-radius:99px;background:var(--fog);overflow:hidden;margin:10px 0 4px}
 .bar>i{display:block;height:100%;width:var(--w);background:currentColor}
 .c-safe .bar{color:var(--safe)}.c-watch .bar{color:var(--watch)}.c-risky .bar{color:var(--risky)}.c-likely-miss .bar{color:var(--miss)}
-.tl{position:relative;height:74px;margin:18px 4px 8px}
-.tl-axis{position:absolute;left:0;right:0;top:34px;height:2px;background:var(--line)}
-.tl-band{position:absolute;top:26px;height:18px;left:var(--l);width:var(--w);background:color-mix(in srgb,var(--risky) 28%,transparent);border-radius:9px}
-.tl-mark{position:absolute;top:0;left:var(--l);transform:translateX(-50%);text-align:center;font-size:12px;white-space:nowrap;color:var(--muted)}
-.tl-mark b{display:block;color:var(--ink);font-weight:600}
-.tl-mark::after{content:"";display:block;width:2px;height:16px;margin:2px auto 0;background:currentColor}
-.tl-mark.arr::after{background:var(--muted)}
-.tl-mark.exp{color:var(--risky)}
-.tl-mark.exp::after{height:30px;background:var(--risky)}
-.tl-mark.dep{color:var(--accent);top:auto;bottom:-6px}
-.tl-mark.dep::after{height:0}
-.tl-dep{position:absolute;top:18px;height:34px;width:3px;left:var(--l);background:var(--accent);border-radius:2px}
-.tl-lab{position:absolute;bottom:-8px;left:var(--l);transform:translateX(-50%);font-size:12px;color:var(--accent);white-space:nowrap}
-.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
-.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+.tl2{margin:14px 0 4px}
+.tl2-track{position:relative;height:14px;border-radius:7px;background:var(--fog);margin:16px 6px 22px}
+.tl2-safe,.tl2-late{position:absolute;top:0;bottom:0}
+.tl2-safe{left:var(--l);width:var(--w);background:color-mix(in srgb,var(--safe) 28%,transparent);border-radius:7px 0 0 7px}
+.tl2-late{left:var(--l);right:0;background:color-mix(in srgb,var(--miss) 30%,transparent);border-radius:0 7px 7px 0}
+/* the expected-to-worst-case range is a bracket under the bar so it never mixes with the zone colours */
+.tl2-band{position:absolute;left:var(--l);width:var(--w);top:calc(100% + 9px);height:5px;border-radius:3px;background:var(--risky);opacity:.75}
+.tl2-tick{position:absolute;left:var(--l);top:-7px;bottom:-7px;width:3px;margin-left:-1.5px;border-radius:2px;background:var(--muted)}
+.tl2-tick.exp{background:var(--risky);width:4px;margin-left:-2px}
+.tl2-tick.dl{background:repeating-linear-gradient(to bottom,var(--accent) 0 4px,transparent 4px 7px)}
+.tl2-break{position:absolute;left:50%;top:-4px;bottom:-4px;transform:translateX(-50%);padding:0 6px;background:var(--surface);color:var(--muted);font:700 13px/22px ui-monospace,Menlo,Consolas,monospace;letter-spacing:-1px}
+.tl2-key{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px 14px;margin-top:14px}
+.tl2-k{border-left:4px solid var(--c);padding-left:10px;min-width:0;align-self:start;--c:var(--muted)}
+.tl2-k.exp{--c:var(--risky)}
+.tl2-k.wst{--c:color-mix(in srgb,var(--risky) 50%,transparent)}
+.tl2-k.dl{--c:var(--accent)}
+.tl2-kl{display:block;font-size:12px;color:var(--muted)}
+.tl2-k b{display:block;font-size:16px;line-height:1.35}
+.tl2-ks{display:block;font-size:12px;color:var(--muted)}
+.tl2-note{margin:12px 0 0;font-size:14px;color:var(--muted)}
+.tl2-note b{color:var(--ink)}
 ul.why{margin:10px 0 0;padding-left:20px}
 ul.why li{margin:4px 0}
 .alt{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px}

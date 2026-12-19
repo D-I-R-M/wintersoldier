@@ -134,20 +134,44 @@ function verdict(a){
   var txt={safe:"Good news: every connection looks safe.",watch:"Mostly fine, but one connection is tight.",risky:"Heads up: you are at risk of missing a connection.","likely-miss":"You will most likely miss a connection. See what to take instead."}[a.overall];
   return h("div",{class:"verdict v-"+a.overall,role:"status",text:txt});
 }
+function stamp(ms,ref){return fmtDay(ms)===fmtDay(ref)?fmtTime(ms):fmtDay(ms)+" "+fmtTime(ms)}
+function delayTxt(m){m=Math.round(m);return m<=0?"on time":"+"+dur(m)}
+/* Cushion bar: the bar shows markers only; every time is written out in the key below, so labels can never collide. */
 function timeline(c){
-  var r=c.risk,arr=c.arriving.to.schedMs,dep=c.departing.from.schedMs;
-  var xs=[arr,r.arrivalP50Ms,r.arrivalP90Ms,dep,r.departureP50Ms];
-  var lo=Math.min.apply(null,xs)-20*60000,hi=Math.max.apply(null,xs)+20*60000;
-  var pos=function(t){return Math.max(0,Math.min(100,(t-lo)/(hi-lo)*100))};
-  var el=h("div",{class:"tl",role:"img","aria-label":"Timeline: you arrive about "+fmtTime(r.arrivalP50Ms)+", the connecting train leaves "+fmtTime(r.departureP50Ms)});
-  el.appendChild(h("div",{class:"tl-axis"}));
-  var band=h("div",{class:"tl-band"});band.style.setProperty("--l",pos(r.arrivalP50Ms)+"%");band.style.setProperty("--w",Math.max(1,pos(r.arrivalP90Ms)-pos(r.arrivalP50Ms))+"%");el.appendChild(band);
-  var m=function(cls,t,top,bot){var e=h("div",{class:"tl-mark "+cls},[h("b",{text:top}),bot]);e.style.setProperty("--l",pos(t)+"%");return e};
-  el.appendChild(m("arr",arr,fmtTime(arr),"scheduled"));
-  var ex=m("exp",r.arrivalP50Ms,fmtTime(r.arrivalP50Ms),"expected");ex.style.top="0";el.appendChild(ex);
-  var d=h("div",{class:"tl-dep"});d.style.setProperty("--l",pos(dep)+"%");el.appendChild(d);
-  var dl=h("div",{class:"tl-lab",text:"departs "+fmtTime(dep)});dl.style.setProperty("--l",pos(dep)+"%");el.appendChild(dl);
-  return el;
+  var r=c.risk,sched=c.arriving.to.schedMs,depart=c.departing.from.schedMs,need=c.minTransferMin;
+  var mins=function(ms){return ms/60000};
+  var deadline=mins(depart-sched)-need;            /* latest arrival delay (min) that still makes the connection */
+  var exp=Math.max(0,mins(r.arrivalP50Ms-sched));
+  var worst=Math.max(exp,mins(r.arrivalP90Ms-sched));
+  var span=Math.max(worst,15)*1.15;
+  var lo=Math.min(0,deadline);
+  var compress=deadline>span*3;                    /* long layover: break the axis so the delay window stays readable */
+  var hi=compress?span:Math.max(span,deadline)*1.08;
+  var clamp=function(x){return Math.max(0,Math.min(100,x))};
+  var pos=function(d){return clamp((d-lo)/(hi-lo)*(compress?42:100))};
+  var dlPos=compress?100:pos(deadline);
+  var spare=deadline-exp;
+  var note=spare>=0?"If it runs as expected you have "+dur(spare)+" to spare.":"Expected arrival is "+dur(-spare)+" after the last arrival that still works.";
+
+  var track=h("div",{class:"tl2-track",role:"img","aria-label":"Arrival timeline. Expected arrival "+stamp(r.arrivalP50Ms,sched)+", last arrival that still makes the connection "+stamp(depart-need*60000,sched)+". "+note});
+  var put=function(cls,l,w){var e=h("div",{class:cls});e.style.setProperty("--l",l+"%");if(w!=null)e.style.setProperty("--w",w+"%");track.appendChild(e);return e};
+  put("tl2-safe",0,dlPos);
+  if(dlPos<100)put("tl2-late",dlPos);
+  put("tl2-band",pos(exp),Math.max(1,pos(worst)-pos(exp)));
+  if(compress){var br=h("div",{class:"tl2-break",text:"//","aria-hidden":"true"});track.appendChild(br)}
+  put("tl2-tick sch",pos(0));
+  put("tl2-tick dl",dlPos);
+  put("tl2-tick exp",pos(exp));
+
+  var item=function(cls,label,value,sub){return h("div",{class:"tl2-k "+cls},[h("span",{class:"tl2-kl",text:label}),h("b",{text:value}),sub?h("span",{class:"tl2-ks",text:sub}):null])};
+  var key=h("div",{class:"tl2-key"},[
+    item("sch","Scheduled arrival",stamp(sched,sched)),
+    item("exp","Expected arrival",stamp(r.arrivalP50Ms,sched),delayTxt(exp)),
+    item("wst","Likely worst case",stamp(r.arrivalP90Ms,sched),delayTxt(worst)+" (1 in 10)"),
+    item("dl","Last arrival that works",stamp(depart-need*60000,sched),"train leaves "+stamp(depart,sched)+", change takes "+need+" min"),
+  ]);
+  var noteEl=h("p",{class:"tl2-note"},[document.createTextNode(spare>=0?"If it runs as expected you have ":"Expected arrival is "),h("b",{text:dur(Math.abs(spare))}),document.createTextNode(spare>=0?" to spare.":" after the last arrival that still works.")]);
+  return h("div",{class:"tl2"},[track,key,noteEl]);
 }
 function altBlock(a,rec){
   return h("div",{class:"alt"+(rec?" rec":"")},[
@@ -168,12 +192,6 @@ function connCard(c){
     (function(){var b=h("div",{class:"bar"},[h("i")]);b.firstChild.style.setProperty("--w",Math.max(2,pct(r.pMiss))+"%");return b})(),
     h("p",{text:c.headline,class:"conn-head"}),
     timeline(c),
-    h("div",{class:"legend"},[
-      (function(){var s=h("span",{text:"scheduled arrival"});s.style.setProperty("--c","var(--muted)");return s})(),
-      (function(){var s=h("span",{text:"expected arrival (50%)"});s.style.setProperty("--c","var(--risky)");return s})(),
-      (function(){var s=h("span",{text:"likely worst case (90%)"});s.style.setProperty("--c","color-mix(in srgb,var(--risky) 30%,transparent)");return s})(),
-      (function(){var s=h("span",{text:"connecting train leaves"});s.style.setProperty("--c","var(--accent)");return s})(),
-    ]),
   ]);
   if(c.reasons.length){card.appendChild(h("ul",{class:"why"},c.reasons.map(function(t){return h("li",{text:t})})))}
   if(c.recommendation){
