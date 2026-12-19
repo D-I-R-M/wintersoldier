@@ -61,6 +61,20 @@ Amplify Hosting serves only the static page; the API stays on API Gateway.
 3. If the API is not in `ap-south-1`, edit the region in the `connect-src` of `customHttp.yml`.
 4. Check: the page's status pill shows the live feed age, and the browser console has no CORS or CSP errors.
 
+## Sizing for your provider plan
+
+Check the plan limit the provider reports: `GET /api/health` -> `quota.limitMonth`. The defaults assume a
+30,000 request plan. A fresh two-train analysis costs about 6 requests (timetables, live status, return-working
+status; cached afterwards), and a watched journey about 45 per day at full cadence. For small plans, deploy with
+matching parameters, for example a 500 request plan:
+
+```
+--parameter-overrides Stage=prod MaxActiveJourneys=2 ProviderQuotaAlarmThreshold=100
+```
+
+The governor spends the remaining quota evenly over the days left and degrades to cached data (with a note on
+the response) when the day's allowance is gone.
+
 ## Routine operations
 
 | Task | How |
