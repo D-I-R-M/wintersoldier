@@ -92,7 +92,7 @@ Amplify Hosting serves only the static page; the API stays on API Gateway.
 | Provider quota exhausted | Ingest stops for the period; budget governor prevents hitting zero early; on-demand falls back to cache |
 | Open-Meteo down | Fog feature omitted, confidence reduced, note shown |
 | SNS publish fails | Monitor job error; retried at the next 30-minute run because alert state is saved only after a successful send |
-| Duplicate job overlap | DynamoDB lease and reserved concurrency 1 |
+| Duplicate job overlap | DynamoDB lease (`LOCK#ingest`, `LOCK#monitor`); no reserved concurrency is used, so new accounts with a 10-concurrency limit can deploy. Request a Lambda concurrency quota increase before real traffic |
 
 ## Security notes
 

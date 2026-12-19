@@ -136,6 +136,10 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
   const method = req.method.toUpperCase();
   const path = req.path.replace(/\/+$/, "") || "/";
   try {
+    // CORS preflight: API Gateway adds the Access-Control-* headers for the configured origin; we just
+    // have to answer 2xx (browsers reject a preflight that is not).
+    if (method === "OPTIONS") return { status: 204, headers: { ...secHeaders() }, body: "" };
+
     if (method === "GET") {
       const key = path === "/index.html" ? "/" : path;
       const asset = key === "/config.js" ? { type: "text/javascript; charset=utf-8", body: 'window.FOG_API_BASE="";\n' } : ASSETS[key];

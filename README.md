@@ -108,7 +108,7 @@ Until step 2 the Amplify page loads but reports "backend not reachable".
   requests; polling is prioritised by how soon a journey departs. See `src/services/governor.ts`.
 * **Graceful degradation**: provider down, quota out, weather down: cached data is used and the response says so.
 * **Self-limiting**: journey cap, per-IP and per-email rate limits, request size caps, API Gateway throttling.
-* **Idempotent jobs** with DynamoDB leases (no double-runs), reserved concurrency 1, no automatic retry storms.
+* **Idempotent jobs** with DynamoDB leases (no double-runs, even on accounts too new to reserve Lambda concurrency), no automatic retry storms.
 * **Operations**: CloudWatch alarms (errors, ingest stopped, provider key missing, quota low), 30-day log retention,
   structured JSON logs, custom metrics (forecast MAE, P80 coverage, quota remaining).
 * **No secrets**: SSM SecureString, OIDC deploys, secret scanner in CI and a pre-commit hook, `.env*` ignored.

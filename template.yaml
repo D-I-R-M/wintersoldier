@@ -144,7 +144,7 @@ Resources:
       AccessLogSettings:
         DestinationArn: !GetAtt ApiAccessLogs.Arn
         Format: >-
-          {"t":"$context.requestTime","ip":"$context.identity.sourceIp","m":"$context.httpMethod","p":"$context.path","s":$context.status,"ms":$context.responseLatency}
+          {"id":"$context.requestId","t":"$context.requestTime","ip":"$context.identity.sourceIp","m":"$context.httpMethod","p":"$context.path","s":$context.status,"ms":$context.responseLatency}
 
   ApiAccessLogs:
     Type: AWS::Logs::LogGroup
@@ -187,7 +187,6 @@ Resources:
       CodeUri: dist/ingest
       Handler: index.handler
       Timeout: 300
-      ReservedConcurrentExecutions: 1
       EventInvokeConfig:
         MaximumRetryAttempts: 0
         DestinationConfig:
@@ -215,7 +214,6 @@ Resources:
       CodeUri: dist/monitor
       Handler: index.handler
       Timeout: 300
-      ReservedConcurrentExecutions: 1
       EventInvokeConfig:
         MaximumRetryAttempts: 0
         DestinationConfig:
@@ -247,7 +245,6 @@ Resources:
       CodeUri: dist/evaluate
       Handler: index.handler
       Timeout: 120
-      ReservedConcurrentExecutions: 1
       EventInvokeConfig:
         MaximumRetryAttempts: 1
         DestinationConfig:

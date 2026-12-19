@@ -52,6 +52,13 @@ describe("static web files", () => {
 });
 
 describe("API", () => {
+  it("answers CORS preflight with 204 so a separately hosted page can call it", async () => {
+    const { call } = await setup();
+    const r = await call("OPTIONS", "/api/advice");
+    expect(r.status).toBe(204);
+    expect(r.body).toBe("");
+  });
+
   it("reports health, including a missing provider", async () => {
     const { call } = await setup(null);
     const r = await call("GET", "/api/health");
