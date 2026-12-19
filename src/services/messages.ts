@@ -1,7 +1,7 @@
 import { fmtDayTime, fmtDuration, fmtTime } from "../time";
-import type { Advice, AlternativeView, ConnectionView } from "./advisor";
+import { clampPct, type Advice, type AlternativeView, type ConnectionView } from "./advisor";
 
-const pct = (p: number) => `${Math.round(p * 100)}%`;
+const pct = (p: number) => `${clampPct(p)}%`;
 const delayText = (m: number) => (m >= 5 ? `~${fmtDuration(m)} late` : m <= -5 ? `~${fmtDuration(m)} early` : "on time");
 
 function altLine(a: AlternativeView, n: number): string {
@@ -47,7 +47,7 @@ export type MessageKind = "alert" | "clear" | "eve" | "leave";
 export function subjectFor(kind: MessageKind, c: ConnectionView | null, advice: Advice): string {
   const clean = (s: string) => s.replace(/[^\x20-\x7e]/g, "").slice(0, 100);
   if (kind === "alert" && c) {
-    return clean(`Fog Mode: ${Math.round(c.risk.pMiss * 100)}% risk of missing your ${c.station.name} connection`);
+    return clean(`Fog Mode: ${clampPct(c.risk.pMiss)}% risk of missing your ${c.station.name} connection`);
   }
   if (kind === "clear" && c) return clean(`Fog Mode: your ${c.station.name} connection looks safe again`);
   if (kind === "eve") return clean(`Fog Mode: tomorrow's journey is ${advice.overall === "safe" ? "looking fine" : "at risk"}`);

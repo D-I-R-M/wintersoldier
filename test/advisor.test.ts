@@ -5,7 +5,7 @@ import { DataUnavailableError, SignalLoader } from "../src/services/signals";
 import { MemoryDb } from "../src/store/db";
 import { predictionsForDate } from "../src/store/repos";
 import { addDays } from "../src/time";
-import { FakeRail, FakeWeather, NOW, TODAY, mkDeps, seedQuota, testConfig, worldWithLateA, trainA, trainB, mkLive } from "./fixtures";
+import { ALL_DAYS, FakeRail, FakeWeather, NOW, TODAY, mkSchedule, mkDeps, seedQuota, testConfig, worldWithLateA, trainA, trainB, mkLive } from "./fixtures";
 
 const TOMORROW = addDays(TODAY, 1);
 const legs = (over: Partial<{ a: string; b: string }> = {}) => [
@@ -137,6 +137,31 @@ describe("when the provider allowance runs out", () => {
     expect(advice.connections[0]!.alternatives).toHaveLength(0);
     expect(advice.notes.join(" ")).toMatch(/Alternative trains could not be searched/);
     expect(advice.notes.join(" ")).toMatch(/allowance/);
+  });
+});
+
+describe("earlier first train alternative", () => {
+  it("labels the final destination, which is what its arrival time refers to", async () => {
+    const rail = worldWithLateA();
+    rail.addSchedule(
+      mkSchedule({
+        number: "12003",
+        name: "Early Bird",
+        stops: [
+          { code: "XXX", name: "Xville", dep: "23:30", km: 0, day: 1 },
+          { code: "YYY", name: "Yburg Jn", arr: "04:30", km: 400, day: 2 },
+        ],
+      }),
+    );
+    rail.betweenMap.set(`XXX|YYY|${TODAY}`, [
+      { trainNumber: "12003", trainName: "Early Bird", trainType: "Express", runDays: ALL_DAYS, depTime: "23:30", depDay: 1, arrTime: "04:30", arrDay: 2, durationMin: 300, startDateHint: null },
+    ]);
+    const { advice } = await run(rail);
+    const early = advice.connections[0]!.alternatives.find((a) => a.kind === "earlier-first-leg");
+    expect(early).toBeDefined();
+    expect(early!.train).toBe("12003");
+    expect(early!.boardStation.code).toBe("XXX");
+    expect(early!.alightStation.code).toBe("ZZZ"); // not YYY: arrivalP50Ms is the arrival at the end of the journey
   });
 });
 

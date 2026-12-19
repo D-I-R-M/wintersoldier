@@ -21,7 +21,7 @@ function fmtTime(ms){return new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2
 function fmtDay(ms){return new Intl.DateTimeFormat("en-GB",{timeZone:TZ,weekday:"short",day:"numeric",month:"short"}).format(new Date(ms))}
 function fmtDT(ms){return fmtDay(ms)+" "+fmtTime(ms)}
 function dur(min){var m=Math.round(Math.abs(min)),hh=Math.floor(m/60),r=m%60;return hh?(r?hh+" h "+r+" min":hh+" h"):r+" min"}
-function pct(p){return Math.round(p*100)}
+function pct(p){return Math.min(99,Math.max(1,Math.round(p*100)))}
 function istToday(){return new Intl.DateTimeFormat("en-CA",{timeZone:TZ}).format(new Date())}
 function addDays(d,n){var t=new Date(d+"T12:00:00Z");t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10)}
 function hhmm(s){if(!s)return null;var p=s.split(":");return +p[0]*60+ +p[1]}

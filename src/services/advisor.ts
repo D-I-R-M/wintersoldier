@@ -300,11 +300,14 @@ export function explainConnection(A: LegPlan, B: LegPlan): string[] {
   return out;
 }
 
+/** A forecast is never certain: show 1-99%. */
+export const clampPct = (p: number) => Math.min(99, Math.max(1, Math.round(p * 100)));
+
 export function headline(risk: ConnectionRisk, station: string): string {
-  const pct = Math.round(risk.pMiss * 100);
+  const pct = clampPct(risk.pMiss);
   switch (risk.riskClass) {
     case "safe":
-      return `You should make the connection at ${station} (${100 - pct}% chance).`;
+      return `You should make the connection at ${station} (${clampPct(risk.pCatch)}% chance).`;
     case "watch":
       return `Tight but probably fine at ${station}: ${pct}% chance you miss it.`;
     case "risky":
@@ -440,7 +443,7 @@ async function earlierFirstLeg(ctx: AdvisorCtx, A: LegPlan, B: LegPlan, minTrans
         trainName: plan.schedule.name,
         date: c.date,
         boardStation: { code: fromStop.code, name: fromStop.name },
-        alightStation: { code: aStop.code, name: aStop.name },
+        alightStation: { code: zStop.code, name: zStop.name }, // the arrival times below are for the final destination
         depSchedMs: dv.schedMs,
         depP50Ms: dv.p50Ms,
         pCatch: r.pCatch,
