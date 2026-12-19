@@ -21,6 +21,15 @@ describe("amplify build", () => {
     expect(readdirSync(r.out).sort()).toEqual(["app.css", "app.js", "config.js", "index.html"]);
     expect(readFileSync(join(r.out, "config.js"), "utf8")).toBe('window.FOG_API_BASE="https://abc123.execute-api.ap-south-1.amazonaws.com";\n');
   });
+  it("stamps the page with content-hashed asset URLs that match the config it ships with", () => {
+    const a = run({ API_BASE_URL: "https://abc123.execute-api.ap-south-1.amazonaws.com" });
+    const b = run({ API_BASE_URL: "https://def456.execute-api.ap-south-1.amazonaws.com" });
+    const html = (d: string) => readFileSync(join(d, "index.html"), "utf8");
+    expect(html(a.out)).not.toContain("__V__");
+    expect(html(a.out)).toMatch(/app\.js\?v=[a-f0-9]{10}/);
+    // a different API address means a different config.js, so the stamp must change too
+    expect(html(a.out)).not.toBe(html(b.out));
+  });
   it("refuses a value that is not an API Gateway URL (no script injection through config)", () => {
     const r = run({ API_BASE_URL: 'https://evil.example"; alert(1);//' });
     expect(r.status).toBe(1);

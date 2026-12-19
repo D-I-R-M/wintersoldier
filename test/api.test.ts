@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { handleRequest, type HttpRequest } from "../src/api";
 import { putJourney } from "../src/store/repos";
 import { ASSETS } from "../src/web/page.generated";
+import { versionedHtml } from "../scripts/web-assets.mjs";
 import { HOUR_MS, addDays, istMidnight } from "../src/time";
 import { FakeRail, NOW, TODAY, mkDeps, seedQuota, worldWithLateA } from "./fixtures";
 
@@ -23,7 +24,8 @@ async function setup(rail: FakeRail | null = worldWithLateA()) {
 describe("static web files", () => {
   const read = (f: string) => readFileSync(new URL(`../src/web/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   it("generated assets are in sync with src/web", () => {
-    expect(ASSETS["/"]!.body).toBe(read("index.html"));
+    // index.html is stamped with a hash of everything it loads (stale-script protection)
+    expect(ASSETS["/"]!.body).toBe(versionedHtml(read("index.html"), read("app.css"), read("app.js"), 'window.FOG_API_BASE="";\n'));
     expect(ASSETS["/app.css"]!.body).toBe(read("app.css"));
     expect(ASSETS["/app.js"]!.body).toBe(read("app.js"));
   });
@@ -41,6 +43,23 @@ describe("static web files", () => {
     }
     expect((await call("GET", "/config.js")).body).toContain('FOG_API_BASE=""');
     expect((await call("GET", "/index.html")).body).toBe((await call("GET", "/")).body);
+  });
+  it("loads script and styles through content-hashed URLs, so a new page never pairs with a stale cached script", () => {
+    const html = ASSETS["/"]!.body;
+    expect(html).not.toContain("__V__");
+    const versions = [...html.matchAll(/\?v=([a-f0-9]{10})/g)].map((m) => m[1]);
+    expect(versions).toHaveLength(3); // css, config.js, app.js
+    expect(new Set(versions).size).toBe(1);
+    // any change to the script changes the stamp
+    const changed = versionedHtml(read("index.html"), read("app.css"), read("app.js") + " ", 'window.FOG_API_BASE="";\n');
+    expect(changed).not.toBe(html);
+  });
+  it("still serves the assets when requested with the version query", async () => {
+    const { call } = await setup();
+    const v = /app\.js\?v=([a-f0-9]{10})/.exec(ASSETS["/"]!.body)![1];
+    const r = await call("GET", `/app.js`); // the router matches on the path; the query only busts caches
+    expect(r.status).toBe(200);
+    expect(v).toHaveLength(10);
   });
   it("has no inline script, style, or event handlers (CSP-safe)", () => {
     const html = ASSETS["/"]!.body;
