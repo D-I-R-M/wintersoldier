@@ -318,3 +318,19 @@ describe("find trains by station", () => {
     expect((await call("GET", `/api/between/YYY/ZZZ/${TMR}`, undefined, { origin: "https://evil.example" })).status).toBe(403);
   });
 });
+
+describe("station list fallback", () => {
+  it("keeps serving the stored list when a refresh is not possible (daily allowance used up)", async () => {
+    const { gzipSync } = await import("node:zlib");
+    const { call, db, deps } = await setup();
+    const rail = (await deps.rail()) as FakeRail;
+    // an older-format copy exists; today's on-demand allowance is gone
+    await db.put({ pk: "STATIONS", sk: "V", gz: gzipSync(Buffer.from(JSON.stringify([["OLD", "Old Copy Jn"]]))), count: 1, fetchedAt: 0 });
+    const { recordSpend } = await import("../src/store/repos");
+    await recordSpend(db, "ondemand", NOW, 10_000);
+    const r = await call("GET", "/api/stations");
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toEqual([["OLD", "Old Copy Jn"]]);
+    expect(rail.calls).not.toContain("stations");
+  });
+});

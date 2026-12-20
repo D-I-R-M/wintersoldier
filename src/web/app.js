@@ -229,14 +229,26 @@ function loadStations(){
   },function(e){stationsP=null;throw e});
   return stationsP;
 }
-/* Exact code, exact name, name start, code start, word start, anywhere; shorter names first among equals. */
+/* Ranking: exact code, exact name, name starting with the whole word ("Bhopal Jn" before "Bhopalka"), name
+   starting with it, code starting with it, a later whole word, a later word start, anywhere. Junctions and
+   terminals get a nudge up; cabins, yards and goods sheds go to the bottom. Shorter names first among equals. */
+var MAJOR_STN=/\b(jn|junction|central|cantt|terminus|terminal)\b/,MINOR_STN=/\b(cabin|yard|goods|panel|workshops?|siding|depot|line|bk|block)\b/;
+function wordAt(lc,q,at){var e=lc.charAt(at+q.length);return e===""||e===" "||e==="."||e==="-"||e==="("}
 function findStations(q){
   q=(q||"").trim().toLowerCase();
   if(!q||!stations)return [];
   var uq=q.toUpperCase(),hits=[];
   stations.forEach(function(s){
-    var sc=s.code===uq?0:s.lc===q?1:s.lc.indexOf(q)===0?2:s.code.indexOf(uq)===0?3:(" "+s.lc).indexOf(" "+q)>=0?4:s.lc.indexOf(q)>=0?5:-1;
-    if(sc>=0)hits.push([sc,s]);
+    var lc=s.lc,at=lc.indexOf(q),w=(" "+lc).indexOf(" "+q),sc;
+    if(s.code===uq)sc=0;
+    else if(lc===q)sc=1;
+    else if(at===0)sc=wordAt(lc,q,0)?2:3;
+    else if(s.code.indexOf(uq)===0)sc=4;
+    else if(w>0)sc=wordAt(lc,q,w)?5:6;
+    else if(at>0)sc=7;
+    else return;
+    if(sc>1){if(MAJOR_STN.test(lc))sc-=0.5;if(MINOR_STN.test(lc))sc+=4}
+    hits.push([sc,s]);
   });
   hits.sort(function(a,b){return a[0]-b[0]||a[1].name.length-b[1].name.length||a[1].k-b[1].k});
   return hits.slice(0,8).map(function(x){return x[1]});

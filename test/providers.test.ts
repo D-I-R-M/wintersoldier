@@ -195,3 +195,20 @@ describe("station list", () => {
     ]);
   });
 });
+
+describe("active stations only", () => {
+  it("keeps just the provider's active stations (listed first), dropping retired codes and yards", async () => {
+    const { parseStations, RailRadarClient } = await import("../src/providers/railradar");
+    expect(parseStations({ NDLS: "New Delhi", BPL: "Bhopal Jn", JHS: "Jhansi Jn (old code)" }, 2).map((s) => s[0])).toEqual(["NDLS", "BPL"]);
+    const data: Record<string, string> = {};
+    for (let i = 0; i < 150; i++) data[`A${i}`] = `Active ${i}`;
+    for (let i = 0; i < 20; i++) data[`Y${i}`] = `Old Yard ${i}`;
+    const c = new RailRadarClient({
+      apiKey: async () => "k",
+      fetchImpl: (async () => new Response(JSON.stringify({ success: true, data, meta: { activeStationCount: 150 } }), { status: 200 })) as typeof fetch,
+    });
+    const list = await c.stations();
+    expect(list).toHaveLength(150);
+    expect(list.some((s) => s[1].includes("Yard"))).toBe(false);
+  });
+});

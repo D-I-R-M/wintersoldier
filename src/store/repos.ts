@@ -31,12 +31,18 @@ export interface StoredStationList {
   count: number;
   fetchedAt: number;
 }
+/** Bump when the stored list's content changes (V2: active stations only); the old item expires by TTL. */
+const STATIONS_SK = "V2";
 export async function putStationList(db: Db, gz: Buffer, count: number, now: number) {
-  await db.put({ pk: "STATIONS", sk: "V", gz, count, fetchedAt: now, ttl: sec(now + 90 * DAY_MS) });
+  await db.put({ pk: "STATIONS", sk: STATIONS_SK, gz, count, fetchedAt: now, ttl: sec(now + 90 * DAY_MS) });
 }
 export async function getStationList(db: Db): Promise<StoredStationList | undefined> {
-  const it = await db.get<Item & { gz: Uint8Array; count: number; fetchedAt: number }>("STATIONS", "V");
-  return it ? { gz: Buffer.from(it.gz), count: it.count, fetchedAt: it.fetchedAt } : undefined;
+  for (const sk of [STATIONS_SK, "V"]) {
+    const it = await db.get<Item & { gz: Uint8Array; count: number; fetchedAt: number }>("STATIONS", sk);
+    // An older-format copy is still served, but marked old (fetchedAt 0) so it is replaced when the budget allows.
+    if (it) return { gz: Buffer.from(it.gz), count: it.count, fetchedAt: sk === STATIONS_SK ? it.fetchedAt : 0 };
+  }
+  return undefined;
 }
 
 // ---------- station coordinates (static reference data learned from the provider) ----------

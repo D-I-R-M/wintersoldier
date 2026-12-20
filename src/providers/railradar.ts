@@ -137,12 +137,22 @@ export class RailRadarClient implements RailProvider {
     return parseBetween(data);
   }
 
-  /** GET /lookup/stations: a { code: name } dictionary of every station, active stations first. */
+  /**
+   * GET /lookup/stations: a { code: name } dictionary of every station, active stations first, with
+   * meta.activeStationCount. Only the active ones are kept: the rest are retired codes (JHS, now VGLJ),
+   * yards and signal cabins that riders never board at.
+   */
   async stations(): Promise<[string, string][]> {
-    return parseStations(await this.get("/lookup/stations", {}));
+    const { data, meta } = await this.request("/lookup/stations", {});
+    const active = Number((meta as { activeStationCount?: unknown } | undefined)?.activeStationCount);
+    return parseStations(data, Number.isFinite(active) && active > 100 ? active : undefined);
   }
 
   private async get(path: string, query: Record<string, string | undefined>): Promise<unknown> {
+    return (await this.request(path, query)).data;
+  }
+
+  private async request(path: string, query: Record<string, string | undefined>): Promise<{ data: unknown; meta: unknown }> {
     const url = new URL(this.base + path);
     for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
     const key = await this.o.apiKey();
@@ -158,9 +168,10 @@ export class RailRadarClient implements RailProvider {
         const body = (await res.json().catch(() => null)) as {
           success?: boolean;
           data?: unknown;
+          meta?: unknown;
           error?: { code?: string; message?: string };
         } | null;
-        if (res.ok && body?.success !== false && body?.data !== undefined) return body.data;
+        if (res.ok && body?.success !== false && body?.data !== undefined) return { data: body.data, meta: body.meta };
         const code = body?.error?.code ?? `HTTP_${res.status}`;
         const msg = body?.error?.message ?? res.statusText;
         if (res.status === 429) {
@@ -262,11 +273,14 @@ export function parseLive(raw: unknown, now: number): LiveRun {
 
 const stationsSchema = z.record(z.string(), z.string());
 
-/** Keeps well-formed entries only (code A-Z/0-9 up to 8 chars, non-empty name), in the provider's order. */
-export function parseStations(raw: unknown): [string, string][] {
+/**
+ * Keeps well-formed entries only (code A-Z/0-9 up to 8 chars, non-empty name), in the provider's order, and only
+ * the first `activeCount` (the provider lists active stations first).
+ */
+export function parseStations(raw: unknown, activeCount?: number): [string, string][] {
   const d = stationsSchema.parse(raw);
   const out: [string, string][] = [];
-  for (const [code, name] of Object.entries(d)) {
+  for (const [code, name] of Object.entries(d).slice(0, activeCount)) {
     const c = code.trim().toUpperCase();
     const n = name.trim();
     if (/^[A-Z0-9]{1,8}$/.test(c) && n) out.push([c, n.slice(0, 80)]);

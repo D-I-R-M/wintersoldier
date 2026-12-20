@@ -55,7 +55,10 @@ export async function stationListGz(deps: Deps): Promise<{ gz: Buffer; count: nu
       log.warn("station list refresh failed", errInfo(e));
     }
   }
-  return stored ? { gz: stored.gz, count: stored.count } : null;
+  if (!stored) return null;
+  // Serve the old copy; try the refresh again in 15 minutes rather than on every request.
+  memo.set(deps.db, { gz: stored.gz, count: stored.count, at: now - 6 * HOUR_MS + 15 * MIN_MS });
+  return { gz: stored.gz, count: stored.count };
 }
 
 export interface BetweenTrainView {
