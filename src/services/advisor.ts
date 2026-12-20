@@ -4,7 +4,7 @@ import type { RailProvider } from "../providers/types";
 import { connectionRisk, type ConnectionRisk, type RiskClass } from "../model/risk";
 import { predictTrain, type StopPrediction, type TrainPrediction } from "../model/predictor";
 import { Z80, Z90, sample } from "../model/distribution";
-import { addDays, dowOf, istMidnight, MIN_MS, parseHHmm } from "../time";
+import { addDays, dowOf, istDate, istMidnight, MIN_MS, parseHHmm } from "../time";
 import type { Db } from "../store/db";
 import { cacheGet, cachePut, getCalibration, logPrediction } from "../store/repos";
 import type { Calibration, LegInput, TrainBetweenEntry, TrainSchedule } from "../types";
@@ -153,7 +153,7 @@ export function resolveLeg(schedule: TrainSchedule, leg: LegInput) {
 export async function buildLegPlan(ctx: AdvisorCtx, leg: LegInput, opts: { candidate?: boolean } = {}): Promise<LegPlan> {
   const schedule = await ctx.loader.schedule(leg.train);
   const { boardIdx, alightIdx, startDate } = resolveLeg(schedule, leg);
-  const signals = await ctx.loader.signalsFor(schedule, startDate, { rake: !opts.candidate });
+  const signals = await ctx.loader.signalsFor(schedule, startDate, { rake: !opts.candidate, lookBack: !opts.candidate });
   const prediction = predictTrain({ schedule, startDate, now: ctx.now, signals, cals: ctx.cals });
   const st = prediction.stops;
   const plan: LegPlan = {
@@ -261,7 +261,7 @@ export function legView(p: LegPlan): LegView {
 
 const r0 = (n: number) => Math.round(n);
 
-export function explainConnection(A: LegPlan, B: LegPlan): string[] {
+export function explainConnection(A: LegPlan, B: LegPlan, today: string): string[] {
   const out: string[] = [];
   if (A.prediction.cancelled) out.push(`${A.schedule.number} ${A.schedule.name} is reported cancelled for this date.`);
   if (B.prediction.cancelled) out.push(`${B.schedule.number} ${B.schedule.name} is reported cancelled for this date.`);
@@ -279,7 +279,9 @@ export function explainConnection(A: LegPlan, B: LegPlan): string[] {
     } else {
       if (e.persist !== null && Math.abs(e.persist) >= 10 && e.todayRunDate) {
         out.push(
-          `Today's run of ${A.schedule.number} (started ${e.todayRunDate}) is about ${r0(e.persist)} min late at ${name}. Delays like this tend to repeat the next day.`,
+          e.todayRunDate === today
+            ? `Today's run of ${A.schedule.number} (started ${e.todayRunDate}) is about ${r0(e.persist)} min late at ${name}. Delays like this tend to repeat the next day.`
+            : `The latest run of ${A.schedule.number} (started ${e.todayRunDate}) was about ${r0(e.persist)} min late at ${name}. Delays like this tend to repeat on the following days.`,
         );
       }
       if (e.hist !== null && e.histN >= 3 && e.hist >= 10) {
@@ -556,7 +558,7 @@ export async function advise(ctx: AdvisorCtx, input: AdviceInput): Promise<Advic
         departureP50Ms: risk.departureP50,
       },
       headline: headline(risk, station.name),
-      reasons: explainConnection(A, B),
+      reasons: explainConnection(A, B, istDate(ctx.now)),
       alternatives,
       recommendation: recommend(alternatives, risk),
     });

@@ -87,6 +87,12 @@ export async function latestRun(db: Db, no: string): Promise<LiveRun | undefined
   return r[0]?.run;
 }
 
+/** Up to `limit` most recent runs we hold, newest first. */
+export async function recentRuns(db: Db, no: string, limit: number): Promise<LiveRun[]> {
+  const r = await db.query<Item & { run: LiveRun }>({ pk: `RUN#${no}`, reverse: true, limit });
+  return r.map((x) => x.run);
+}
+
 export interface HistoryDay {
   date: string;
   d: Record<string, number>;

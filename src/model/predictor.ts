@@ -92,6 +92,18 @@ export function projectRun(run: LiveRun): { stops: Map<string, ProjectedStop>; l
   return { stops: out, lastActualIdx };
 }
 
+/**
+ * Does this run tell us anything live? True once it has actually reached a stop, when it is cancelled, or when
+ * the provider already reports a delayed (rescheduled) start. Before departure the provider lists today's run as
+ * "not started" with zero delay; treating that as live made a train leaving later today look exactly on time,
+ * with high confidence, ignoring how late it has been running.
+ */
+export function hasLiveInfo(run: LiveRun): boolean {
+  if (run.cancelled) return true;
+  if ((run.delayMinutes ?? 0) >= 5) return true;
+  return run.stops.some((s) => s.actArr !== null || s.actDep !== null);
+}
+
 function emptyExplain(): StopExplain {
   return {
     persist: null,
@@ -162,8 +174,8 @@ export function predictTrain(a: PredictArgs): TrainPrediction {
   const base = { train: schedule.number, name: schedule.name, startDate };
 
   const cal1 = a.cals[1];
-  // ---- live mode: the target run is the one we are watching ----
-  if (run && run.startDate === startDate) {
+  // ---- live mode: the target run is under way (or cancelled, or reported as starting late) ----
+  if (run && run.startDate === startDate && hasLiveInfo(run)) {
     if (run.cancelled) {
       return { ...base, basis: "live", confidence: "high", bucket: 0, lagDays: 0, cancelled: true, stops: [] };
     }
@@ -208,7 +220,8 @@ export function predictTrain(a: PredictArgs): TrainPrediction {
   }
 
   // ---- forecast mode ----
-  const usable = run && run.startDate < startDate && daysBetween(run.startDate, startDate) <= 4 && !run.cancelled;
+  const usable =
+    run && run.startDate < startDate && daysBetween(run.startDate, startDate) <= 4 && !run.cancelled && hasLiveInfo(run);
   const lag = usable ? daysBetween(run!.startDate, startDate) : null;
   const bucket: 1 | 2 = lag !== null && lag <= 1 ? 1 : 2;
   const cal = a.cals[bucket];

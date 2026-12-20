@@ -242,3 +242,34 @@ describe("finished runs", () => {
     expect(rail.calls).toContain(`live:12001:${addDays(TODAY, -1)}`);
   });
 });
+
+describe("a train that leaves later today", () => {
+  it("is forecast from its latest started run, not shown as on time because today's run has not begun", async () => {
+    const HOUR = 3_600_000;
+    const early = NOW - 17 * HOUR; // 03:00 IST today; train 1 leaves at 06:00
+    const rail = new FakeRail();
+    const A = trainA();
+    const B = trainB();
+    [A, B].forEach((s) => rail.addSchedule(s));
+    rail.addRun(mkLive(A, TODAY, [], 0, early)); // provider's "current" run: not started, no delay
+    rail.addRun(mkLive(A, addDays(TODAY, -1), [90, 90, 90], 3, early), false); // yesterday it ran 90 min late
+    rail.addRun(mkLive(B, TODAY, [], 0, early));
+    const db = new MemoryDb(() => early);
+    await seedQuota(db);
+    const loader = new SignalLoader(db, rail, new FakeWeather(), early);
+    const ctx = await makeCtx(db, testConfig, rail, loader, early, { logPredictions: false, alternatives: false });
+    const advice = await advise(ctx, {
+      legs: [
+        { train: "12001", from: "XXX", to: "YYY", date: TODAY },
+        { train: "22001", from: "YYY", to: "ZZZ", date: TODAY },
+      ],
+      minTransferMin: 20,
+    });
+    const leg = advice.legs[0]!;
+    expect(leg.basis).toBe("forecast");
+    expect(leg.to.delayMin).toBeGreaterThan(30); // it used to say 0 ("on time", high confidence)
+    expect(advice.connections[0]!.risk.pMiss).toBeGreaterThan(0.5);
+    expect(advice.connections[0]!.reasons.join(" ")).toMatch(/The latest run of 12001 \(started .*\) was about 90 min late/);
+    expect(rail.calls).toContain(`live:12001:${addDays(TODAY, -1)}`);
+  });
+});

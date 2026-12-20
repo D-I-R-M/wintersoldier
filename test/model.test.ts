@@ -128,6 +128,21 @@ describe("predictTrain", () => {
     expect(p.stops[1]!.sd).toBeLessThan(1);
     expect(p.stops[2]!.actual).toBe(false);
   });
+  it("does not mistake a run that has not started for live data", () => {
+    // Before departure the provider lists today's run as "not started", 0 min late.
+    const notStarted = mkLive(s, TODAY, [], 0);
+    const history = [1, 2, 3].map((n) => ({ date: addDays(TODAY, -n), d: { YYY: 120 } }));
+    const p = predictTrain({ schedule: s, startDate: TODAY, now: NOW, signals: { ...noSignals, liveRun: notStarted, history }, cals });
+    expect(p.basis).toBe("forecast");
+    expect(p.stops[2]!.mu).toBeGreaterThan(50); // the train's recent lateness, not "on time"
+    expect(p.confidence).not.toBe("high");
+  });
+  it("still treats a reported late start (rescheduled run) as live", () => {
+    const rescheduled = mkLive(s, TODAY, [180, 180, 180], 0); // nothing reached yet, provider says 3 h late
+    const p = predictTrain({ schedule: s, startDate: TODAY, now: NOW, signals: { ...noSignals, liveRun: rescheduled }, cals });
+    expect(p.basis).toBe("live");
+    expect(p.stops[2]!.mu).toBeGreaterThan(150);
+  });
   it("reports cancellations", () => {
     const run = mkLive(s, TODAY, [0, 0, 0], 0);
     run.cancelled = true;

@@ -3,8 +3,8 @@ import { ProviderError, isNotFound, isNotRunning } from "../providers/errors";
 import type { RailProvider } from "../providers/types";
 import type { WeatherHour, WeatherProvider } from "../providers/weather";
 import { fogProfile, pickSamplePoints, type FogSample } from "../model/fog";
-import type { Signals } from "../model/predictor";
-import { istDate, MIN_MS } from "../time";
+import { hasLiveInfo, type Signals } from "../model/predictor";
+import { addDays, istDate, MIN_MS } from "../time";
 import type { Db } from "../store/db";
 import {
   cacheGet,
@@ -17,6 +17,7 @@ import {
   putRun,
   putSchedule,
   putStationGeo,
+  recentRuns,
 } from "../store/repos";
 import type { LiveRun, TrainSchedule } from "../types";
 
@@ -154,21 +155,41 @@ export class SignalLoader {
     return points.map((p, i) => ({ distanceKm: p.distanceKm, hours: series![i] ?? [] }));
   }
 
-  /** Signals for predicting the run of `schedule` that starts on `startDate`. */
-  async signalsFor(schedule: TrainSchedule, startDate: string, opts: { rake?: boolean } = {}): Promise<Signals> {
+  /**
+   * The most recent run that actually tells us something (see hasLiveInfo), starting before `before`.
+   * Cache first; with `fetch`, one provider call for the day before. Used when the run we predict, or the
+   * provider's "current" run, has not started yet: its "0 min late" is no information at all.
+   */
+  private async lastInformativeBefore(no: string, before: string, fetch: boolean): Promise<LiveRun | null> {
+    const hit = (await recentRuns(this.db, no, 6)).find((r) => r.startDate < before && hasLiveInfo(r));
+    if (hit) return isFinal(hit) ? hit : ((await this.runFor(no, hit.startDate)) ?? hit);
+    if (!fetch) return null;
+    const prev = await this.runFor(no, addDays(before, -1));
+    return prev && hasLiveInfo(prev) ? prev : null;
+  }
+
+  /**
+   * Signals for predicting the run of `schedule` that starts on `startDate`. `lookBack: false` (alternative
+   * candidates) skips the extra provider call for an earlier run, to save quota.
+   */
+  async signalsFor(
+    schedule: TrainSchedule,
+    startDate: string,
+    opts: { rake?: boolean; lookBack?: boolean } = {},
+  ): Promise<Signals> {
     const no = schedule.number;
     const today = istDate(this.now);
 
-    // Which run do we know the most about?
+    // Which run do we know the most about? Only a run with real information counts: the target run once it
+    // is under way, otherwise the latest run before it (its delay is the "persistence" signal).
+    const informative = (r: LiveRun | null) => (r && r.startDate <= startDate && hasLiveInfo(r) ? r : null);
     let liveRun: LiveRun | null = null;
     if (startDate <= today) {
-      const target = await this.runFor(no, startDate);
-      const started = target?.stops.some((s) => s.actArr !== null || s.actDep !== null) || target?.cancelled;
-      liveRun = started ? target : await this.currentRun(no);
-      if (liveRun && liveRun.startDate > startDate) liveRun = null;
+      liveRun = informative(await this.runFor(no, startDate)) ?? informative(await this.currentRun(no));
     } else {
-      liveRun = await this.currentRun(no);
+      liveRun = informative(await this.currentRun(no));
     }
+    if (!liveRun) liveRun = await this.lastInformativeBefore(no, startDate, opts.lookBack !== false);
 
     const history = await getHistory(this.db, no, startDate);
 
