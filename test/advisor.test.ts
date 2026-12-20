@@ -273,3 +273,29 @@ describe("a train that leaves later today", () => {
     expect(rail.calls).toContain(`live:12001:${addDays(TODAY, -1)}`);
   });
 });
+
+describe("evening trains checked for tomorrow", () => {
+  it("use yesterday's run when today's has not started yet", async () => {
+    const HOUR = 3_600_000;
+    const afternoon = NOW - 5 * HOUR; // 15:00 IST
+    const evening = mkSchedule({
+      number: "13001",
+      name: "Evening Mail",
+      stops: [
+        { code: "XXX", name: "Xville", dep: "20:00", km: 0 },
+        { code: "YYY", name: "Yburg Jn", arr: "23:00", km: 300 },
+      ],
+    });
+    const rail = new FakeRail();
+    rail.addSchedule(evening);
+    rail.addRun(mkLive(evening, TODAY, [], 0, afternoon)); // tonight's run: not started
+    rail.addRun(mkLive(evening, addDays(TODAY, -1), [80, 80], 2, afternoon), false); // yesterday: 80 min late
+    const db = new MemoryDb(() => afternoon);
+    const loader = new SignalLoader(db, rail, new FakeWeather(), afternoon);
+    const sig = await loader.signalsFor(evening, addDays(TODAY, 1));
+    expect(sig.liveRun?.startDate).toBe(addDays(TODAY, -1));
+    expect(rail.calls).toContain(`live:13001:${addDays(TODAY, -1)}`);
+    // never asks the provider about a run that cannot have started (a future day)
+    expect(rail.calls.some((c) => c === `live:13001:${addDays(TODAY, 1)}`)).toBe(false);
+  });
+});

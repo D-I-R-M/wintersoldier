@@ -78,7 +78,7 @@ function newLeg(prev){
   var date=prev&&prev.date?prev.date:addDays(istToday(),1);
   /* looked: the number last looked up; auto: change station chosen automatically for this leg */
   return {train:"",info:null,from:"",to:"",date:date,err:"",loading:false,looked:"",auto:"",
-    want:null,pinFrom:false,find:{open:false,from:null,to:null,results:null,loading:false,err:"",date:""}};
+    want:null,pinFrom:false,find:{open:false,from:null,to:null,res:null,loading:false,err:""}};
 }
 /* The run a leg rides starts (depDay - 1) days before boarding; warn early if the train does not run that day. */
 function runWarning(L){
@@ -303,12 +303,22 @@ function toggleFinder(i){
   renderLegs();
   if(F.open){var f=$(F.from?"ft"+i:"ff"+i);if(f)f.focus()}
 }
+/* When train i-1 reaches `code` (epoch ms), or null; used to flag trains that leave before you can be there. */
+function arrivalAt(i,code){
+  var P=legs[i-1];if(!P||!P.info)return null;
+  var pf=stopOf(P,P.from),pt=stopOf(P,code);
+  if(!pf||!pt||!pt.arr||idx(P,code)<=idx(P,P.from))return null;
+  var d=P.date.split("-");
+  return Date.UTC(+d[0],+d[1]-1,+d[2])-330*60000+((pt.arrDay||1)-(pf.depDay||1))*86400000+hhmm(pt.arr)*60000;
+}
 function finderPanel(L,i){
   var F=L.find;
+  /* editing a station hides the old results at once (they belong to the previous stations) */
+  var dropResults=function(){F.res=null;var r=$("fres"+i);if(r)r.remove()};
   var kids=[
     h("div",{class:"grid"},[
-      stationBox({id:"ff"+i,label:"From",value:F.from,onPick:function(s){F.from=s;F.results=null;if(s){var t=$("ft"+i);if(t&&!F.to)t.focus()}}}),
-      stationBox({id:"ft"+i,label:"To",value:F.to,onPick:function(s){F.to=s;F.results=null;if(s&&F.from)searchTrains(i)}}),
+      stationBox({id:"ff"+i,label:"From",value:F.from,onPick:function(s){F.from=s;dropResults();if(s){var t=$("ft"+i);if(t&&!F.to)t.focus()}}}),
+      stationBox({id:"ft"+i,label:"To",value:F.to,onPick:function(s){F.to=s;dropResults();if(s&&F.from)searchTrains(i)}}),
     ]),
     h("div",{class:"finder-bar"},[
       h("span",{class:"hint flush",text:"Direct trains on "+dayLabel(L.date)+" (change the date below)."}),
@@ -316,21 +326,25 @@ function finderPanel(L,i){
     ]),
   ];
   if(F.err)kids.push(h("div",{class:"err",role:"alert",text:F.err}));
-  if(F.results&&F.date===L.date){
-    kids.push(h("p",{class:"hint",role:"status",text:F.results.length?F.results.length+" direct train"+(F.results.length>1?"s":"")+" from "+F.from.name+" to "+F.to.name+" on "+dayLabel(F.date)+".":
-      "No direct train runs from "+F.from.name+" to "+F.to.name+" on "+dayLabel(F.date)+". Try another date, or change at a bigger station on the way."}));
-    if(F.results.length)kids.push(h("ul",{class:"tr-list"},F.results.map(function(t){
-      var gone=t.depMs<Date.now();
-      return h("li",{class:"tr"+(gone?" gone":"")},[
+  var R=F.res;
+  if(R&&R.date===L.date){
+    var arr=arrivalAt(i,R.from.code),need=(+$("minT").value||20)*60000,prevNo=i>0&&legs[i-1].info?legs[i-1].info.number:"";
+    var box=h("div",{id:"fres"+i},[h("p",{class:"hint",role:"status",text:R.trains.length?R.trains.length+" direct train"+(R.trains.length>1?"s":"")+" from "+R.from.name+" to "+R.to.name+" on "+dayLabel(R.date)+".":
+      "No direct train runs from "+R.from.name+" to "+R.to.name+" on "+dayLabel(R.date)+". Try another date, or change at a bigger station on the way."})]);
+    if(R.trains.length)box.appendChild(h("ul",{class:"tr-list"},R.trains.map(function(t){
+      var gone=t.depMs<Date.now(),early=!gone&&arr!=null&&t.depMs<arr+need;
+      return h("li",{class:"tr"+(gone||early?" gone":"")},[
         h("div",{class:"tr-main"},[
           h("b",null,[h("span",{class:"mono",text:t.number}),document.createTextNode(" "+t.name)]),
           h("span",{class:"tr-times"},[h("b",{text:t.depTime}),document.createTextNode(" → "),h("b",{text:t.arrTime}),
             t.arrDayOffset?h("span",{class:"plus-day",text:" +"+t.arrDayOffset+" day"}):null,
-            document.createTextNode(" · "+dur(t.durationMin)+(t.type?" · "+t.type:"")+(gone?" · already left":""))]),
+            document.createTextNode(" · "+dur(t.durationMin)+(t.type?" · "+t.type:"")+(gone?" · already left":"")+
+              (early?" · leaves before "+prevNo+" gets you here (with your change time)":""))]),
         ]),
-        h("button",{type:"button",class:"ghost",text:"Choose","aria-label":"Choose train "+t.number+" "+t.name,onclick:function(){chooseTrain(i,t)}}),
+        h("button",{type:"button",class:"ghost",text:"Choose","aria-label":"Choose train "+t.number+" "+t.name,onclick:function(){chooseTrain(i,t,R)}}),
       ]);
     })));
+    kids.push(box);
   }
   return h("div",{class:"finder",role:"group","aria-label":"Find trains by station for train "+(i+1)},kids);
 }
@@ -338,17 +352,22 @@ function searchTrains(i){
   var L=legs[i],F=L.find;F.err="";
   if(!F.from||!F.to){F.err="Choose both stations from the suggestions.";renderLegs();return}
   if(F.from.code===F.to.code){F.err="From and To must be different stations.";renderLegs();return}
-  var date=L.date;
-  F.loading=true;F.results=null;renderLegs();
-  api("/api/between/"+encodeURIComponent(F.from.code)+"/"+encodeURIComponent(F.to.code)+"/"+date).then(function(j){
-    F.loading=false;F.results=j.trains;F.date=date;renderLegs();
+  var date=L.date,from=F.from,to=F.to;
+  F.loading=true;F.res=null;renderLegs();
+  api("/api/between/"+encodeURIComponent(from.code)+"/"+encodeURIComponent(to.code)+"/"+date).then(function(j){
+    F.loading=false;F.res={from:from,to:to,date:date,trains:j.trains};renderLegs();
   }).catch(function(e){F.loading=false;F.err=e.message;renderLegs()});
 }
-function chooseTrain(i,t){
+/* R is the search the button belongs to (its stations and date), so editing the boxes afterwards cannot break it. */
+function chooseTrain(i,t,R){
   var L=legs[i],F=L.find;
-  L.train=t.number;L.date=F.date||L.date;L.want={from:F.from.code,to:F.to.code};
-  F.open=false;F.results=null;
-  lookup(i,true).then(function(){var n=legs[i+1];var f=n&&!n.info?$("tn"+(i+1)):$("go");if(f)f.focus()});
+  L.train=t.number;L.date=R.date;L.want={from:R.from.code,to:R.to.code};
+  F.open=false;F.res=null;
+  lookup(i,true).then(function(){
+    /* keep the day the rider searched for (linking would otherwise reset it to the earliest possible day) */
+    if(L.info&&L.date!==R.date){L.date=R.date;for(var k=i+1;k<legs.length;k++)suggest(k,true);renderLegs();saveForm()}
+    var n=legs[i+1];var f=n&&!n.info?$("tn"+(i+1)):$("go");if(f)f.focus();
+  });
 }
 
 /* ---------- remembering the journey (this browser only) ---------- */

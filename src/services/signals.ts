@@ -157,15 +157,23 @@ export class SignalLoader {
 
   /**
    * The most recent run that actually tells us something (see hasLiveInfo), starting before `before`.
-   * Cache first; with `fetch`, one provider call for the day before. Used when the run we predict, or the
-   * provider's "current" run, has not started yet: its "0 min late" is no information at all.
+   * Cache first; with `fetch`, up to two provider calls for the two days before. Used when the run we predict,
+   * or the provider's "current" run, has not started yet: its "0 min late" is no information at all.
+   * Two days, because for tomorrow's run of a train that leaves this evening, the day before is today, whose
+   * run has not started yet either; yesterday's run is the latest that ran.
    */
   private async lastInformativeBefore(no: string, before: string, fetch: boolean): Promise<LiveRun | null> {
     const hit = (await recentRuns(this.db, no, 6)).find((r) => r.startDate < before && hasLiveInfo(r));
     if (hit) return isFinal(hit) ? hit : ((await this.runFor(no, hit.startDate)) ?? hit);
     if (!fetch) return null;
-    const prev = await this.runFor(no, addDays(before, -1));
-    return prev && hasLiveInfo(prev) ? prev : null;
+    const today = istDate(this.now);
+    for (const back of [1, 2]) {
+      const day = addDays(before, -back);
+      if (day > today) continue; // no run of a future day can have started
+      const run = await this.runFor(no, day);
+      if (run && hasLiveInfo(run)) return run;
+    }
+    return null;
   }
 
   /**
