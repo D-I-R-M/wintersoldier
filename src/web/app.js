@@ -33,7 +33,7 @@ function api(path,opt){
   if(opt.token)o.headers["authorization"]="Bearer "+opt.token;
   return fetch((window.FOG_API_BASE||"")+path,o).then(function(r){
     return r.json().catch(function(){return {error:"Unexpected response"}}).then(function(j){
-      if(!r.ok)throw new Error(j.error||("Request failed ("+r.status+")"));
+      if(!r.ok){var err=new Error(j.error||("Request failed ("+r.status+")"));err.status=r.status;throw err}
       return j;
     });
   });
@@ -270,7 +270,13 @@ function renderMine(){
         api("/api/journeys/"+encodeURIComponent(j.id),{token:j.token}).then(function(r){renderResult(r.advice,true)}).catch(function(e){$("formErr").textContent=e.message});
       }}),
       h("button",{type:"button",text:"Stop watching",onclick:function(){
-        api("/api/journeys/"+encodeURIComponent(j.id),{method:"DELETE",token:j.token}).catch(function(){}).then(function(){var a=store();a.splice(idx,1);saveStore(a);renderMine()});
+        /* Forget the token only once the server has deleted the journey (or no longer has it): dropping it after a
+           network error would leave alerts running with no way left to stop them from this page. */
+        var forget=function(){saveStore(store().filter(function(x){return x.id!==j.id}));renderMine()};
+        api("/api/journeys/"+encodeURIComponent(j.id),{method:"DELETE",token:j.token}).then(forget,function(e){
+          if(e.status===404)forget();
+          else $("formErr").textContent="Could not stop watching right now ("+e.message+"). Please try again.";
+        });
       }}),
     ]);
     list.appendChild(row);
@@ -278,6 +284,13 @@ function renderMine(){
 }
 
 /* ---------- boot ---------- */
+/* Clickjacking guard: some hosts (Amplify without custom headers) cannot send frame-ancestors / X-Frame-Options,
+   so refuse to run inside another site's frame and offer a direct link instead. */
+if(window.top!==window.self){
+  var wrap=document.querySelector(".wrap");wrap.textContent="";
+  wrap.appendChild(h("p",{class:"card"},["Fog Mode does not run inside other sites. ",h("a",{href:location.href,target:"_blank",rel:"noopener noreferrer",text:"Open Fog Mode directly"}),"."]));
+  return;
+}
 legs=[newLeg(),newLeg()];
 renderLegs();renderMine();loadHealth();
 $("addLeg").addEventListener("click",function(){if(legs.length<MAXLEGS){legs.push(newLeg(legs[legs.length-1]));renderLegs()}});

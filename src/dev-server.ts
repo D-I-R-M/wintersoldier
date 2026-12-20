@@ -49,9 +49,22 @@ setInterval(() => tick().catch((e) => console.error("tick failed", e)), 15 * 60_
 setInterval(() => runEvaluation(db, deps.now()).catch((e) => console.error("eval failed", e)), 6 * 3600_000);
 
 const port = Number(process.env.PORT ?? 8787);
+// Loopback only by default: this server spends your real provider quota and has no TLS, so it should not be
+// reachable from the rest of the network. Set HOST=0.0.0.0 deliberately if you really need that.
+const host = process.env.HOST ?? "127.0.0.1";
+const MAX_DEV_BODY = 64 * 1024;
 createServer(async (req, res) => {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > MAX_DEV_BODY) {
+      res.writeHead(413, { "content-type": "application/json" }).end('{"error":"Request too large"}');
+      req.destroy();
+      return;
+    }
+    chunks.push(c as Buffer);
+  }
   const url = new URL(req.url ?? "/", "http://localhost");
   const headers: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(req.headers)) headers[k] = Array.isArray(v) ? v.join(",") : v;
@@ -64,4 +77,4 @@ createServer(async (req, res) => {
   });
   res.writeHead(out.status, out.headers);
   res.end(out.body);
-}).listen(port, () => console.log(`Fog Mode dev server: http://localhost:${port}`));
+}).listen(port, host, () => console.log(`Fog Mode dev server: http://${host}:${port}`));

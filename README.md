@@ -74,7 +74,7 @@ flowchart LR
 ```powershell
 npm install
 copy .env.example .env.local     # put your RailRadar key in .env.local (git-ignored)
-npm run dev                      # http://localhost:8787
+npm run dev                      # http://127.0.0.1:8787 (listens on this machine only)
 ```
 
 Open Meteo needs no key: `npm run smoke:weather` prints a live fog profile for the Delhi to Prayagraj corridor.
@@ -97,7 +97,8 @@ The backend (Lambda, DynamoDB, SNS, EventBridge) is deployed by SAM; **Amplify H
 serve the static page, though: connect this repo to an Amplify app. `npm run build` leaves exactly the website in
 `dist/` (the Lambda bundles go to `build/lambda/`), so the console defaults work as they are: install `npm ci`,
 build `npm run build`, output directory `dist`. The repo's `amplify.yml` does the same without the Lambda bundling,
-`customHttp.yml` adds the strict CSP, and the page calls the API Gateway URL directly.
+`customHttp.yml` adds security headers, and the page calls the API Gateway URL directly. The page also carries its
+own CSP (pinned to that API origin) and frame guard, so it stays protected even if the headers are not applied.
 
 1. Deploy the SAM stack with `FrontendOrigin=https://<your-app>.amplify.app` (turns on CORS for that origin).
 2. In Amplify, set the environment variable `API_BASE_URL` to the stack's `ApiBaseUrl` output (not a secret) and redeploy.

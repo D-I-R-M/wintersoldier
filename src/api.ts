@@ -74,6 +74,8 @@ function secHeaders(): Record<string, string> {
   return {
     "content-security-policy": csp,
     "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY", // older browsers that ignore frame-ancestors
+    "cross-origin-opener-policy": "same-origin",
     "referrer-policy": "no-referrer",
     "permissions-policy": "geolocation=(), camera=(), microphone=()",
     "strict-transport-security": "max-age=63072000; includeSubDomains",
@@ -107,6 +109,54 @@ async function rateLimit(deps: Deps, key: string, limit: number, windowSec: numb
   const bucket = Math.floor(now / 1000 / windowSec);
   const n = await deps.db.incr(`RL#${key}`, String(bucket), "n", 1, Math.floor(now / 1000) + windowSec * 2);
   return n <= limit;
+}
+
+/** First four groups (the /64) of an IPv6 address; one subscriber usually controls a whole /64. */
+export function ipv6Prefix64(ip: string): string {
+  const addr = ip.split("%")[0]!.toLowerCase(); // drop any zone id
+  const halves = addr.split("::");
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
+  const fill = halves.length > 1 ? Array<string>(Math.max(0, 8 - head.length - tail.length)).fill("0") : [];
+  const groups = [...head, ...fill, ...tail];
+  return groups
+    .slice(0, 4)
+    .map((g) => (parseInt(g, 16) || 0).toString(16))
+    .join(":") + "::/64";
+}
+
+/**
+ * Rate-limit key for a caller. The address comes from API Gateway's sourceIp (not a spoofable header). It is
+ * hashed so no raw IP address is ever written to the database, and IPv6 callers are grouped by /64 so rotating
+ * through addresses in one allocation does not multiply their allowance.
+ */
+export function clientKey(ip: string | undefined): string {
+  if (!ip) return "unknown";
+  const k = ip.includes(":") && !ip.includes(".") ? ipv6Prefix64(ip) : ip;
+  return sha256(k).slice(0, 16);
+}
+
+/**
+ * Blocks browser requests that another website makes on a visitor's behalf (an <img>, a form or a fetch from a
+ * foreign page). Without this, any site could make its visitors' browsers spend this app's data-provider quota
+ * or create journeys, spreading the load across many addresses so per-address rate limits do not bite.
+ * Browsers always send Origin on cross-origin fetches and Sec-Fetch-Site on modern versions; non-browser
+ * clients send neither and are unaffected (they are subject to the rate limits like everyone else).
+ */
+export function crossSiteBlocked(req: HttpRequest, allowedOrigins: readonly string[]): boolean {
+  const origin = req.headers["origin"];
+  if (origin !== undefined) {
+    if (allowedOrigins.includes(origin)) return false;
+    const host = req.headers["host"];
+    return !(host && (origin === `https://${host}` || origin === `http://${host}`));
+  }
+  const site = req.headers["sec-fetch-site"];
+  return site === "cross-site" || site === "same-site";
+}
+
+function isJsonRequest(req: HttpRequest): boolean {
+  const ct = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+  return ct === "application/json";
 }
 
 function maskEmail(e: string) {
@@ -155,14 +205,23 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
         };
       }
     }
-    if (req.body && req.body.length > MAX_BODY) return json(413, { error: "Request too large" });
+    if (req.body && Buffer.byteLength(req.body, "utf8") > MAX_BODY) return json(413, { error: "Request too large" });
 
-    if (method === "GET" && path === "/api/health") return json(200, await health(deps));
+    const ck = clientKey(req.ip);
+    if (path.startsWith("/api/") && crossSiteBlocked(req, deps.cfg.allowedOrigins)) {
+      return json(403, { error: "Requests from other websites are not allowed" });
+    }
+    if (method === "POST" && !isJsonRequest(req)) return json(415, { error: "Content-Type must be application/json" });
+
+    if (method === "GET" && path === "/api/health") {
+      if (!(await rateLimit(deps, `hl#${ck}`, 60, 60))) return json(429, { error: "Too many requests" });
+      return json(200, await health(deps));
+    }
 
     const trainMatch = /^\/api\/trains\/([0-9A-Za-z_/-]{1,20})$/.exec(path);
     if (method === "GET" && trainMatch) {
       const now = deps.now();
-      if (!(await rateLimit(deps, `tr#${req.ip ?? "x"}`, 60, 60))) return json(429, { error: "Too many requests" });
+      if (!(await rateLimit(deps, `tr#${ck}`, 60, 60))) return json(429, { error: "Too many requests" });
       const rail = await deps.budgetedRail("ondemand", now);
       const loader = new SignalLoader(deps.db, rail, deps.weather, now);
       const s = await loader.schedule(trainMatch[1]!);
@@ -184,7 +243,7 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
     }
 
     if (method === "POST" && path === "/api/advice") {
-      if (!(await rateLimit(deps, `adv#${req.ip ?? "x"}`, 30, 60))) return json(429, { error: "Too many requests" });
+      if (!(await rateLimit(deps, `adv#${ck}`, 30, 60))) return json(429, { error: "Too many requests" });
       const body = adviceSchema.parse(parseJson(req.body));
       const advice = await runAdvice(deps, body.legs, body.minTransferMin ?? deps.cfg.minTransferDefaultMin, {
         alternatives: true,
@@ -194,8 +253,7 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
 
     if (method === "POST" && path === "/api/journeys") {
       const body = journeySchema.parse(parseJson(req.body));
-      const ipKey = sha256(req.ip ?? "x").slice(0, 16);
-      if (!(await rateLimit(deps, `jn#${ipKey}`, 5, 3600))) return json(429, { error: "Too many journeys created from this address" });
+      if (!(await rateLimit(deps, `jn#${ck}`, 5, 3600))) return json(429, { error: "Too many journeys created from this address" });
       if (!(await rateLimit(deps, `jm#${sha256(body.email).slice(0, 16)}`, 3, 86400))) {
         return json(429, { error: "Too many journeys for this e-mail address today" });
       }
@@ -236,6 +294,8 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
 
     const jm = /^\/api\/journeys\/([A-Za-z0-9_-]{6,32})$/.exec(path);
     if (jm && (method === "GET" || method === "DELETE")) {
+      // A valid token's GET re-runs the forecast (provider quota), so even owners are rate limited.
+      if (!(await rateLimit(deps, `jg#${ck}`, 20, 60))) return json(429, { error: "Too many requests" });
       const tok = bearer(req);
       const j = await getJourney(deps.db, jm[1]!);
       // Same answer for "missing" and "wrong token" so ids cannot be probed.

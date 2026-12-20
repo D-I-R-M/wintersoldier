@@ -161,6 +161,10 @@ Resources:
       CodeUri: build/lambda/api
       Handler: index.handler
       Timeout: 29
+      Environment:
+        Variables:
+          # Browser calls are accepted only from the API's own page and these front ends (cross-site guard).
+          ALLOWED_ORIGINS: !Ref FrontendOrigin
       Events:
         Any:
           Type: HttpApi
@@ -171,8 +175,15 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - Statement:
+            # E-mail subscriptions only: even a compromised function cannot attach an HTTP, SQS or Lambda
+            # endpoint to the topic and read every rider's alerts.
             - Effect: Allow
-              Action: [sns:Subscribe, sns:Unsubscribe]
+              Action: sns:Subscribe
+              Resource: !Ref AlertTopic
+              Condition:
+                StringEquals: { "sns:Protocol": email }
+            - Effect: Allow
+              Action: sns:Unsubscribe
               Resource: !Ref AlertTopic
             - Effect: Allow
               Action: ssm:GetParameter

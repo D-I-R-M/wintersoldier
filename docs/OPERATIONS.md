@@ -48,9 +48,10 @@ Check: `aws ssm get-parameter --name /fogmode/prod/railradar-api-key --query Par
 1. `aws cloudformation deploy --template-file deploy/github-oidc.yaml --stack-name fog-mode-github-oidc --capabilities CAPABILITY_NAMED_IAM`
    (add `--parameter-overrides CreateOidcProvider=false` if the account already has the GitHub provider).
 2. In the GitHub repo, create environment `production` with required reviewers, and **variables** (not secrets)
-   `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `OPS_EMAIL`.
-3. Run the **Deploy** workflow. It uses 1-hour OIDC credentials limited to this repo's `production` environment.
-   Tighten the role's resource scopes further for your organisation.
+   `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `FRONTEND_ORIGIN` (the Amplify origin(s); leaving it empty switches CORS
+   off), and optionally `OPS_EMAIL`, `MAX_ACTIVE_JOURNEYS`, `PROVIDER_QUOTA_ALARM_THRESHOLD`.
+3. Run the **Deploy** workflow. It uses 1-hour OIDC credentials limited to this repo's `production` environment,
+   and the role can only manage resources named `fog-mode-*`.
 
 ## 6. Amplify front door (optional)
 
@@ -58,7 +59,11 @@ Amplify Hosting serves only the static page; the API stays on API Gateway.
 
 1. Redeploy the stack with `FrontendOrigin=https://<app>.amplify.app` (e.g. `sam deploy ... --parameter-overrides FrontendOrigin=...`).
 2. Amplify console, App settings, Environment variables: `API_BASE_URL` = the stack output `ApiBaseUrl`. Redeploy the app.
-3. If the API is not in `ap-south-1`, edit the region in the `connect-src` of `customHttp.yml`.
+3. Security headers: `customHttp.yml` names the exact API origin in `connect-src`. If the API address ever
+   changes, update it together with `deploy/api-base-url.txt` (a test fails if they differ). Check with
+   `curl -I https://<app>.amplify.app/` that `Content-Security-Policy` and `X-Frame-Options` are present; if not,
+   paste the contents of `customHttp.yml` under Amplify console > Hosting > Custom headers. (The page carries its
+   own CSP `<meta>` and frame guard either way; the headers add `frame-ancestors`, HSTS and the rest.)
 4. Check: the page's status pill shows the live feed age, and the browser console has no CORS or CSP errors.
 
 ## Sizing for your provider plan
@@ -128,9 +133,23 @@ A successful build with a 404 means Amplify published a folder that has no `inde
 ## Security notes
 
 * No secrets in the repo, template parameters, or Lambda environment variables; SSM SecureString only.
-* IAM is per function: the API can subscribe/unsubscribe but not publish; the monitor can publish but not subscribe.
-* The web page ships a per-request CSP nonce and no inline handlers.
+* IAM is per function: the API can subscribe (e-mail protocol only, enforced by an IAM condition) and
+  unsubscribe but not publish; the monitor can publish but not subscribe. The GitHub deploy role is limited to
+  resources named `fog-mode-*` and the SAM artifact bucket, and has no SSM access.
+* The page has no inline script, style or handlers. It is served with a strict CSP header (API Lambda) and also
+  carries the same CSP as a `<meta>` tag, with `connect-src` pinned to the exact API origin, so it stays protected
+  on hosts that send no headers. It refuses to run inside another site's frame (clickjacking).
+* Cross-site guard: browser requests to `/api/*` are accepted only from the API's own page and the origins in
+  `FrontendOrigin` (checked through `Origin` / `Sec-Fetch-Site`), and POST bodies must be `application/json`.
+  Other websites therefore cannot make their visitors' browsers spend the provider quota or create journeys.
+* Rate limits per caller (API Gateway `sourceIp`, hashed before storage, IPv6 grouped by /64): train lookups
+  60/min, advice 30/min, health 60/min, journey reads/deletes 20/min, journey creation 5/hour, plus 3/day per
+  e-mail address and API Gateway throttling (10 rps, burst 20).
 * Journey access is by a 192-bit random bearer token (hash stored); lookup failures are indistinguishable from
   unknown ids.
-* Creating a journey causes AWS to e-mail the address once. That is abuse-limited by per-IP (5/hour) and
-  per-address (3/day) limits plus API Gateway throttling. Put AWS WAF in front for an internet-scale launch.
+* Creating a journey causes AWS to e-mail the address once (abuse-limited as above). With a small provider plan,
+  `MaxActiveJourneys` is small, so a determined abuser can fill it with unconfirmed journeys; raise the plan before
+  a public launch. HTTP APIs do not support AWS WAF; put CloudFront + WAF in front for internet scale.
+* The local dev server listens on 127.0.0.1 only (set `HOST` to change that deliberately).
+* CI: actions pinned to commit SHAs, no persisted GitHub token, `npm audit` gate on production dependencies,
+  workflow inputs reach the shell only through validated environment variables.

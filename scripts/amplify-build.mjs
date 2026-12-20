@@ -1,7 +1,7 @@
 // AWS Amplify Hosting build step: assemble the static site (the same files the API Lambda also serves).
 // The API lives on API Gateway; its URL (not a secret) comes from the Amplify env var API_BASE_URL.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { versionedHtml } from "./web-assets.mjs";
+import { versionedHtml, withApiOrigin } from "./web-assets.mjs";
 
 const out = process.env.AMPLIFY_OUT ?? "dist";
 // Environment variable names are case-sensitive on Linux build hosts; accept the lower-case spelling too.
@@ -29,5 +29,6 @@ writeFileSync(`${out}/config.js`, config);
 const html = readFileSync("src/web/index.html", "utf8").replace(/\r\n/g, "\n");
 const css = readFileSync("src/web/app.css", "utf8").replace(/\r\n/g, "\n");
 const js = readFileSync("src/web/app.js", "utf8").replace(/\r\n/g, "\n");
-writeFileSync(`${out}/index.html`, versionedHtml(html, css, js, config));
+// The page's CSP <meta> may connect only to itself and this exact API origin (not every API Gateway in the region).
+writeFileSync(`${out}/index.html`, versionedHtml(withApiOrigin(html, base), css, js, config));
 console.log(`site assembled in ${out}/ (api base: ${base || "none"})`);

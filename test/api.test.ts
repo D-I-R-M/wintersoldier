@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { handleRequest, type HttpRequest } from "../src/api";
+import { clientKey, handleRequest, ipv6Prefix64, type HttpRequest } from "../src/api";
 import { putJourney } from "../src/store/repos";
 import { ASSETS } from "../src/web/page.generated";
-import { versionedHtml } from "../scripts/web-assets.mjs";
+import { versionedHtml, withApiOrigin } from "../scripts/web-assets.mjs";
 import { HOUR_MS, addDays, istMidnight } from "../src/time";
 import { FakeRail, NOW, TODAY, mkDeps, seedQuota, worldWithLateA } from "./fixtures";
 
@@ -17,15 +17,24 @@ async function setup(rail: FakeRail | null = worldWithLateA()) {
   const m = mkDeps(rail);
   await seedQuota(m.db);
   const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}, ip = "1.2.3.4") =>
-    handleRequest(m.deps, { method, path, body: body === undefined ? undefined : JSON.stringify(body), headers, ip } as HttpRequest);
+    handleRequest(m.deps, {
+      method,
+      path,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
+      ip,
+    } as HttpRequest);
   return { ...m, call };
 }
+const JSON_CT = { "content-type": "application/json" };
 
 describe("static web files", () => {
   const read = (f: string) => readFileSync(new URL(`../src/web/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
   it("generated assets are in sync with src/web", () => {
     // index.html is stamped with a hash of everything it loads (stale-script protection)
-    expect(ASSETS["/"]!.body).toBe(versionedHtml(read("index.html"), read("app.css"), read("app.js"), 'window.FOG_API_BASE="";\n'));
+    expect(ASSETS["/"]!.body).toBe(
+      versionedHtml(withApiOrigin(read("index.html"), ""), read("app.css"), read("app.js"), 'window.FOG_API_BASE="";\n'),
+    );
     expect(ASSETS["/app.css"]!.body).toBe(read("app.css"));
     expect(ASSETS["/app.js"]!.body).toBe(read("app.js"));
   });
@@ -110,10 +119,13 @@ describe("API", () => {
     expect((await call("POST", "/api/advice", { legs: [{ ...legs[0], train: "<script>" }, legs[1]] })).status).toBe(400);
     expect((await call("POST", "/api/advice", { legs: [{ ...legs[0], date: "2026-02-30" }, legs[1]] })).status).toBe(400);
     expect((await call("POST", "/api/advice", { legs: [{ ...legs[0], date: "2030-01-01" }, { ...legs[1], date: "2030-01-01" }] })).status).toBe(400);
-    const bad = await handleRequest((await setup()).deps, { method: "POST", path: "/api/advice", body: "{nope", headers: {} });
+    const bad = await handleRequest((await setup()).deps, { method: "POST", path: "/api/advice", body: "{nope", headers: JSON_CT });
     expect(bad.status).toBe(400);
-    const huge = await handleRequest((await setup()).deps, { method: "POST", path: "/api/advice", body: "x".repeat(9000), headers: {} });
+    const huge = await handleRequest((await setup()).deps, { method: "POST", path: "/api/advice", body: "x".repeat(9000), headers: JSON_CT });
     expect(huge.status).toBe(413);
+    // the cap counts bytes, not characters (3000 three-byte characters = 9000 bytes)
+    const wide = await handleRequest((await setup()).deps, { method: "POST", path: "/api/advice", body: "€".repeat(3000), headers: JSON_CT });
+    expect(wide.status).toBe(413);
     expect((await call("GET", "/nope")).status).toBe(404);
   });
 
@@ -167,5 +179,95 @@ describe("API", () => {
     }
     const r = await call("POST", "/api/journeys", { legs, email: "new@example.com" });
     expect(r.status).toBe(503);
+  });
+});
+
+describe("API security", () => {
+  const HOST = "abc123.execute-api.ap-south-1.amazonaws.com";
+
+  it("blocks API calls that another website makes through a visitor's browser", async () => {
+    const { call } = await setup();
+    // fetch / form from a foreign page: the browser sends that page's Origin
+    expect((await call("GET", "/api/trains/12001", undefined, { origin: "https://evil.example", host: HOST })).status).toBe(403);
+    expect((await call("POST", "/api/advice", { legs }, { origin: "https://evil.example", host: HOST })).status).toBe(403);
+    expect((await call("POST", "/api/journeys", { legs, email: "a@b.co" }, { origin: "null", host: HOST })).status).toBe(403);
+    // <img src> / no-cors GET from a foreign page: no Origin, but Sec-Fetch-Site says cross-site
+    expect((await call("GET", "/api/trains/12001", undefined, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await call("GET", "/api/health", undefined, { "sec-fetch-site": "same-site" })).status).toBe(403);
+  });
+
+  it("still serves the real front ends and non-browser clients", async () => {
+    const { call } = await setup();
+    // the configured Amplify front end
+    expect((await call("GET", "/api/trains/12001", undefined, { origin: "https://front.example", "sec-fetch-site": "cross-site" })).status).toBe(200);
+    expect((await call("POST", "/api/advice", { legs }, { origin: "https://front.example" })).status).toBe(200);
+    // the page the API serves itself: same-origin GET (no Origin) and POST (Origin = own host)
+    expect((await call("GET", "/api/health", undefined, { "sec-fetch-site": "same-origin" })).status).toBe(200);
+    expect((await call("POST", "/api/advice", { legs }, { origin: `https://${HOST}`, host: HOST, "sec-fetch-site": "same-origin" })).status).toBe(200);
+    // typing the URL into the address bar, curl, scripts
+    expect((await call("GET", "/api/health", undefined, { "sec-fetch-site": "none" })).status).toBe(200);
+    expect((await call("GET", "/api/health")).status).toBe(200);
+    // a link from another site to the page itself must still open it
+    expect((await call("GET", "/", undefined, { "sec-fetch-site": "cross-site" })).status).toBe(200);
+  });
+
+  it("accepts only JSON request bodies, which browsers cannot send cross-site without a CORS preflight", async () => {
+    const { call } = await setup();
+    expect((await call("POST", "/api/advice", { legs }, { "content-type": "text/plain" })).status).toBe(415);
+    expect((await call("POST", "/api/advice", { legs }, { "content-type": "application/x-www-form-urlencoded" })).status).toBe(415);
+    expect((await call("POST", "/api/advice", { legs }, { "content-type": "application/json; charset=utf-8" })).status).toBe(200);
+  });
+
+  it("never stores a raw IP address and groups IPv6 callers by /64", async () => {
+    const { call, db } = await setup();
+    await call("GET", "/api/trains/12001", undefined, {}, "203.0.113.77");
+    await call("POST", "/api/advice", { legs }, {}, "2001:db8:aa:bb:1:2:3:4");
+    const keys = JSON.stringify([...(db as unknown as { m: Map<string, unknown> }).m.keys()]);
+    expect(keys).toContain("tr#");
+    expect(keys).not.toContain("203.0.113.77");
+    expect(keys).not.toContain("2001:db8");
+
+    expect(ipv6Prefix64("2001:db8:aa:bb:1:2:3:4")).toBe("2001:db8:aa:bb::/64");
+    expect(ipv6Prefix64("2001:DB8::1")).toBe("2001:db8:0:0::/64");
+    expect(ipv6Prefix64("fe80::1%eth0")).toBe("fe80:0:0:0::/64");
+    expect(clientKey("2001:db8:aa:bb::1")).toBe(clientKey("2001:db8:aa:bb:ffff:ffff:ffff:ffff"));
+    expect(clientKey("2001:db8:aa:bb::1")).not.toBe(clientKey("2001:db8:aa:bc::1"));
+    expect(clientKey("::ffff:198.51.100.1")).not.toBe(clientKey("::ffff:198.51.100.2")); // IPv4-mapped: per address
+    expect(clientKey("1.2.3.4")).not.toBe(clientKey("1.2.3.5"));
+  });
+
+  it("rate limits journey lookups, so tokens cannot be hammered and owners cannot drain the quota", async () => {
+    const { call } = await setup();
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) {
+      statuses.push((await call("GET", "/api/journeys/abcdefgh", undefined, { authorization: "Bearer " + "x".repeat(32) })).status);
+    }
+    expect(statuses.slice(0, 20).every((s) => s === 404)).toBe(true);
+    expect(statuses[20]).toBe(429);
+    // another address is unaffected
+    expect((await call("GET", "/api/journeys/abcdefgh", undefined, {}, "5.6.7.8")).status).toBe(404);
+  });
+
+  it("forbids framing and cross-window access on every response", async () => {
+    const { call } = await setup();
+    for (const path of ["/", "/app.js", "/api/health"]) {
+      const r = await call("GET", path);
+      expect(r.headers["x-frame-options"], path).toBe("DENY");
+      expect(r.headers["content-security-policy"], path).toContain("frame-ancestors 'none'");
+      expect(r.headers["cross-origin-opener-policy"], path).toBe("same-origin");
+    }
+  });
+
+  it("the page carries its own CSP, so it is protected even where the host sends no headers", () => {
+    const html = ASSETS["/"]!.body;
+    expect(html).not.toContain("__API__");
+    const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1];
+    expect(meta).toBeDefined();
+    expect(meta).toContain("default-src 'none'");
+    expect(meta).toContain("script-src 'self';");
+    expect(meta).toContain("connect-src 'self';"); // same-origin API: nothing else
+    expect(meta).not.toContain("unsafe");
+    // it must come before anything the page loads
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<link"));
   });
 });

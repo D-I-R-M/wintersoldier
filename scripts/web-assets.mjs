@@ -13,3 +13,13 @@ export function versionedHtml(html, ...parts) {
   const v = webVersion(...parts);
   return html.replaceAll("__V__", v);
 }
+
+/**
+ * index.html carries a Content-Security-Policy <meta> tag (it protects the page even where the host sends no
+ * CSP header, e.g. Amplify Hosting without custom headers). Its connect-src ends in the placeholder __API__,
+ * replaced here by the API origin the page talks to, or by nothing when the API is same-origin.
+ */
+export function withApiOrigin(html, apiBase) {
+  if (apiBase && !/^https:\/\/[a-z0-9.-]+$/.test(apiBase)) throw new Error("API origin must be https://<host> with no path");
+  return html.replaceAll("__API__", apiBase ? ` ${apiBase}` : "");
+}

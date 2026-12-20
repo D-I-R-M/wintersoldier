@@ -59,5 +59,33 @@ describe("amplify build", () => {
     const r = run({});
     expect(r.status).toBe(0);
     expect(readFileSync(join(r.out, "config.js"), "utf8")).toBe('window.FOG_API_BASE="";\n');
+    expect(readFileSync(join(r.out, "index.html"), "utf8")).toContain("connect-src 'self';");
+  });
+  it("pins the page's CSP to the exact API origin, not every API Gateway in the region", () => {
+    const r = run({ API_BASE_URL: "https://abc123.execute-api.ap-south-1.amazonaws.com" });
+    const html = readFileSync(join(r.out, "index.html"), "utf8");
+    expect(html).not.toContain("__API__");
+    expect(html).toContain("connect-src 'self' https://abc123.execute-api.ap-south-1.amazonaws.com;");
+    expect(html).not.toContain("*.execute-api");
+  });
+  it("customHttp.yml allows exactly the API origin in deploy/api-base-url.txt", () => {
+    const base = readFileSync("deploy/api-base-url.txt", "utf8").trim();
+    const yml = readFileSync("customHttp.yml", "utf8");
+    const value = /value: "(default-src[^"]+)"/.exec(yml)?.[1] ?? "";
+    const csp = /connect-src ([^;]+);/.exec(value)?.[1];
+    expect(csp).toBe(`'self' ${base}`);
+    expect(yml).toContain("frame-ancestors 'none'");
+    expect(yml).toMatch(/X-Frame-Options\s*\n\s*value: DENY/);
+  });
+});
+
+describe("withApiOrigin", () => {
+  it("refuses anything but a bare https origin, so nothing can be injected into the CSP", async () => {
+    const { withApiOrigin } = await import("../scripts/web-assets.mjs");
+    expect(withApiOrigin("connect-src 'self'__API__;", "")).toBe("connect-src 'self';");
+    expect(withApiOrigin("connect-src 'self'__API__;", "https://a.b")).toBe("connect-src 'self' https://a.b;");
+    expect(() => withApiOrigin("x", "https://a.b; script-src *")).toThrow();
+    expect(() => withApiOrigin("x", 'https://a.b"><script>')).toThrow();
+    expect(() => withApiOrigin("x", "http://a.b")).toThrow();
   });
 });

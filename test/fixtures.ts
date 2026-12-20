@@ -156,6 +156,7 @@ export const testConfig: Config = {
   minTransferDefaultMin: 20,
   allowSms: false,
   appBaseUrl: "",
+  allowedOrigins: ["https://front.example"],
 };
 
 export function mkDeps(rail: FakeRail | null, weather: WeatherProvider = new FakeWeather(), now = NOW) {

@@ -9,8 +9,12 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Actions pinned to full commit SHAs; the checkout does not leave the GitHub token in .git/config
+      # where dependency install scripts could read it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -18,10 +22,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run check:secrets
+      - name: Known vulnerabilities in production dependencies
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run build
       - name: Lint CloudFormation
         run: |
-          pip install --quiet cfn-lint
+          pip install --quiet "cfn-lint==1.62.0"
           cfn-lint template.yaml deploy/github-oidc.yaml
       - name: Generated page is committed and current
         run: git diff --exit-code src/web/page.generated.ts

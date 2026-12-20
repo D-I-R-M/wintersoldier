@@ -56,18 +56,37 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${StackPrefix}-*/*"
                   - !Sub "arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*"
                   - !Sub "arn:${AWS::Partition}:cloudformation:*:aws:transform/Serverless-2016-10-31"
-              - Sid: ResourcesTheStackManages
+              # Everything CloudFormation names after the stack ("fog-mode-prod-...") is limited to that prefix,
+              # so this role cannot touch other tables, functions, topics, rules or buckets in the account.
+              # It has no SSM access at all: it never needs, and cannot read, the data-provider key.
+              - Sid: StackNamedResources
                 Effect: Allow
                 Action:
                   - lambda:*
-                  - apigateway:*
                   - dynamodb:*
                   - sns:*
                   - events:*
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${StackPrefix}-*"
+                  - !Sub "arn:${AWS::Partition}:dynamodb:*:${AWS::AccountId}:table/${StackPrefix}-*"
+                  - !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:${StackPrefix}-*"
+                  - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/${StackPrefix}-*"
+              - Sid: SamArtifactBucketOnly
+                Effect: Allow
+                Action: s3:*
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-*"
+              # API Gateway ARNs carry no name, and access logging / alarms need account-level calls.
+              - Sid: ServicesWithoutNameScopedArns
+                Effect: Allow
+                Action:
+                  - apigateway:*
                   - logs:*
                   - cloudwatch:*
-                  - ssm:GetParameter
-                  - s3:*
+                  - dynamodb:DescribeLimits
+                  - dynamodb:ListTables
+                  - sns:ListTopics
+                  - sns:ListSubscriptions
                 Resource: "*"
               - Sid: RolesForTheStackFunctionsOnly
                 Effect: Allow

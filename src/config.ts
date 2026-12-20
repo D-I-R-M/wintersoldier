@@ -19,6 +19,8 @@ export interface Config {
   minTransferDefaultMin: number;
   allowSms: boolean;
   appBaseUrl: string;
+  /** Origins of separately hosted front ends (e.g. Amplify) that browsers may call the API from. */
+  allowedOrigins: string[];
 }
 
 export function loadConfig(): Config {
@@ -37,5 +39,9 @@ export function loadConfig(): Config {
     minTransferDefaultMin: num("MIN_TRANSFER_MIN", 20),
     allowSms: process.env.ALLOW_SMS === "true",
     appBaseUrl: process.env.APP_BASE_URL ?? "",
+    allowedOrigins: (process.env.ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((s) => s.trim().replace(/\/+$/, ""))
+      .filter(Boolean),
   };
 }
