@@ -59,11 +59,15 @@ Amplify Hosting serves only the static page; the API stays on API Gateway.
 
 1. Redeploy the stack with `FrontendOrigin=https://<app>.amplify.app` (e.g. `sam deploy ... --parameter-overrides FrontendOrigin=...`).
 2. Amplify console, App settings, Environment variables: `API_BASE_URL` = the stack output `ApiBaseUrl`. Redeploy the app.
-3. Security headers: `customHttp.yml` names the exact API origin in `connect-src`. If the API address ever
-   changes, update it together with `deploy/api-base-url.txt` (a test fails if they differ). Check with
-   `curl -I https://<app>.amplify.app/` that `Content-Security-Policy` and `X-Frame-Options` are present; if not,
-   paste the contents of `customHttp.yml` under Amplify console > Hosting > Custom headers. (The page carries its
-   own CSP `<meta>` and frame guard either way; the headers add `frame-ancestors`, HSTS and the rest.)
+3. Security headers. Newer Amplify apps (Gen 3) ignore headers set in the console and in `customHttp.yml`; they
+   apply only header rules defined by a framework, and this page uses none. The page therefore protects itself:
+   its CSP is a `<meta>` tag with `connect-src` pinned to the API origin, `<meta name="referrer">` sets
+   `no-referrer`, and a script guard refuses to run inside another site's frame. Amplify itself sends HSTS and
+   `X-Content-Type-Options: nosniff`. Not available on such apps: `Cross-Origin-Opener-Policy` and
+   `Permissions-Policy` (low impact here: the page opens no windows and uses no device features). Where every
+   header matters, use the API's own URL (`AppUrl`, served by Lambda with the full set) or an Amplify app created
+   by `scripts/amplify-deploy.ps1`, which applies `customHttp.yml` at creation. Keep `customHttp.yml` and
+   `deploy/api-base-url.txt` in step if the API address changes (a test fails if they differ).
 4. Check: the page's status pill shows the live feed age, and the browser console has no CORS or CSP errors.
 
 ## Sizing for your provider plan
@@ -138,7 +142,8 @@ A successful build with a 404 means Amplify published a folder that has no `inde
   resources named `fog-mode-*` and the SAM artifact bucket, and has no SSM access.
 * The page has no inline script, style or handlers. It is served with a strict CSP header (API Lambda) and also
   carries the same CSP as a `<meta>` tag, with `connect-src` pinned to the exact API origin, so it stays protected
-  on hosts that send no headers. It refuses to run inside another site's frame (clickjacking).
+  on hosts that send no headers (Amplify Gen 3 applies neither console headers nor `customHttp.yml`). It refuses
+  to run inside another site's frame (clickjacking), which replaces `frame-ancestors` where headers are missing.
 * Cross-site guard: browser requests to `/api/*` are accepted only from the API's own page and the origins in
   `FrontendOrigin` (checked through `Origin` / `Sec-Fetch-Site`), and POST bodies must be `application/json`.
   Other websites therefore cannot make their visitors' browsers spend the provider quota or create journeys.

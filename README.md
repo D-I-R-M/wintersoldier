@@ -97,8 +97,9 @@ The backend (Lambda, DynamoDB, SNS, EventBridge) is deployed by SAM; **Amplify H
 serve the static page, though: connect this repo to an Amplify app. `npm run build` leaves exactly the website in
 `dist/` (the Lambda bundles go to `build/lambda/`), so the console defaults work as they are: install `npm ci`,
 build `npm run build`, output directory `dist`. The repo's `amplify.yml` does the same without the Lambda bundling,
-`customHttp.yml` adds security headers, and the page calls the API Gateway URL directly. The page also carries its
-own CSP (pinned to that API origin) and frame guard, so it stays protected even if the headers are not applied.
+and the page calls the API Gateway URL directly. Newer Amplify apps ignore console and `customHttp.yml` headers, so
+the page carries its own CSP (a `<meta>` tag pinned to that API origin), referrer policy and frame guard;
+`customHttp.yml` is still applied by apps created with `scripts/amplify-deploy.ps1`.
 
 1. Deploy the SAM stack with `FrontendOrigin=https://<your-app>.amplify.app` (turns on CORS for that origin).
 2. In Amplify, set the environment variable `API_BASE_URL` to the stack's `ApiBaseUrl` output (not a secret) and redeploy.

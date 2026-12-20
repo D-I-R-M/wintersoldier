@@ -1,3 +1,6 @@
+# Applied by Amplify apps created with scripts/amplify-deploy.ps1 (passed as --custom-headers).
+# Newer Amplify apps (Gen 3) ignore this file and console headers; the page's own CSP <meta> tag, referrer meta
+# and frame guard cover those apps (see docs/OPERATIONS.md, Amplify front door, step 3).
 customHeaders:
   - pattern: '**/*'
     headers:
