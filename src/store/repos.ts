@@ -25,6 +25,20 @@ export async function putSchedule(db: Db, s: TrainSchedule) {
   await db.put({ pk: `SCHED#${s.number}`, sk: "V", schedule: s, ttl: sec(s.fetchedAt + 30 * DAY_MS) });
 }
 
+// ---------- station list (code -> name), stored gzip-compressed (~70 KB instead of ~220 KB) ----------
+export interface StoredStationList {
+  gz: Buffer; // gzip of JSON [[code, name], ...]
+  count: number;
+  fetchedAt: number;
+}
+export async function putStationList(db: Db, gz: Buffer, count: number, now: number) {
+  await db.put({ pk: "STATIONS", sk: "V", gz, count, fetchedAt: now, ttl: sec(now + 90 * DAY_MS) });
+}
+export async function getStationList(db: Db): Promise<StoredStationList | undefined> {
+  const it = await db.get<Item & { gz: Uint8Array; count: number; fetchedAt: number }>("STATIONS", "V");
+  return it ? { gz: Buffer.from(it.gz), count: it.count, fetchedAt: it.fetchedAt } : undefined;
+}
+
 // ---------- station coordinates (static reference data learned from the provider) ----------
 export interface StationGeo {
   lat: number;

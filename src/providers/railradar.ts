@@ -137,6 +137,11 @@ export class RailRadarClient implements RailProvider {
     return parseBetween(data);
   }
 
+  /** GET /lookup/stations: a { code: name } dictionary of every station, active stations first. */
+  async stations(): Promise<[string, string][]> {
+    return parseStations(await this.get("/lookup/stations", {}));
+  }
+
   private async get(path: string, query: Record<string, string | undefined>): Promise<unknown> {
     const url = new URL(this.base + path);
     for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
@@ -253,6 +258,20 @@ export function parseLive(raw: unknown, now: number): LiveRun {
     returnTrain: d.train?.returnTrain ?? null,
     stops,
   };
+}
+
+const stationsSchema = z.record(z.string(), z.string());
+
+/** Keeps well-formed entries only (code A-Z/0-9 up to 8 chars, non-empty name), in the provider's order. */
+export function parseStations(raw: unknown): [string, string][] {
+  const d = stationsSchema.parse(raw);
+  const out: [string, string][] = [];
+  for (const [code, name] of Object.entries(d)) {
+    const c = code.trim().toUpperCase();
+    const n = name.trim();
+    if (/^[A-Z0-9]{1,8}$/.test(c) && n) out.push([c, n.slice(0, 80)]);
+  }
+  return out;
 }
 
 export function parseBetween(raw: unknown): TrainBetweenEntry[] {

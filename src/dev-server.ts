@@ -76,5 +76,5 @@ createServer(async (req, res) => {
     ip: req.socket.remoteAddress,
   });
   res.writeHead(out.status, out.headers);
-  res.end(out.body);
+  res.end(out.isBase64Encoded ? Buffer.from(out.body, "base64") : out.body);
 }).listen(port, host, () => console.log(`Fog Mode dev server: http://${host}:${port}`));

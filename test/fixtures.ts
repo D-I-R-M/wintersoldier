@@ -126,6 +126,15 @@ export class FakeRail implements RailProvider {
     this.calls.push(`between:${from}:${to}:${date}`);
     return this.betweenMap.get(`${from}|${to}|${date}`) ?? [];
   }
+  stationList: [string, string][] = Array.from({ length: 150 }, (_, i) => [`S${i}`, `Station ${i}`] as [string, string]).concat([
+    ["XXX", "Xville"],
+    ["YYY", "Yburg Jn"],
+    ["ZZZ", "Zeta City"],
+  ]);
+  async stations() {
+    this.calls.push("stations");
+    return this.stationList;
+  }
 }
 
 export class FakeWeather implements WeatherProvider {

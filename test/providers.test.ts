@@ -185,3 +185,13 @@ describe("retry behaviour", () => {
     expect(Date.now() - t0).toBeLessThan(60 + 180 + 300);
   });
 });
+
+describe("station list", () => {
+  it("parses the provider's { code: name } dictionary and drops malformed entries", async () => {
+    const { parseStations } = await import("../src/providers/railradar");
+    expect(parseStations({ NDLS: "New Delhi", bpl: " Bhopal Jn ", "BAD CODE": "x", ET: "" })).toEqual([
+      ["NDLS", "New Delhi"],
+      ["BPL", "Bhopal Jn"],
+    ]);
+  });
+});

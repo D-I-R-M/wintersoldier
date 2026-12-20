@@ -77,7 +77,8 @@ function smooth(){return window.matchMedia("(prefers-reduced-motion: reduce)").m
 function newLeg(prev){
   var date=prev&&prev.date?prev.date:addDays(istToday(),1);
   /* looked: the number last looked up; auto: change station chosen automatically for this leg */
-  return {train:"",info:null,from:"",to:"",date:date,err:"",loading:false,looked:"",auto:""};
+  return {train:"",info:null,from:"",to:"",date:date,err:"",loading:false,looked:"",auto:"",
+    want:null,pinFrom:false,find:{open:false,from:null,to:null,results:null,loading:false,err:"",date:""}};
 }
 /* The run a leg rides starts (depDay - 1) days before boarding; warn early if the train does not run that day. */
 function runWarning(L){
@@ -114,7 +115,8 @@ function link(i){
   var P=legs[i-1],L=legs[i];
   if(!P||!L||!P.info||!L.info)return;
   var j=idx(L,P.to),usable=j>=0&&j<L.info.route.length-1&&!!L.info.route[j].dep&&idx(P,P.to)>idx(P,P.from);
-  if(usable){if(L.from!==P.to){L.from=P.to;L.auto=""}}
+  if(L.pinFrom&&idx(P,L.from)>idx(P,P.from)){P.to=L.from;L.auto=""}
+  else if(usable){if(L.from!==P.to){L.from=P.to;L.auto=""}}
   else{var c=pickInterchange(P,L);if(c){P.to=c;L.from=c;L.auto=c}}
   fixTo(L);
   suggest(i,true);
@@ -130,6 +132,12 @@ function lookup(i,force){
   return api("/api/trains/"+encodeURIComponent(t)).then(function(info){
     if(L.train!==t)return; /* the number was edited while this lookup ran */
     L.info=info;L.loading=false;L.auto="";
+    L.pinFrom=false;
+    if(L.want){ /* stations chosen in "find trains by station" */
+      if(idx(L,L.want.from)>=0){L.from=L.want.from;L.pinFrom=true}
+      if(idx(L,L.want.to)>idx(L,L.from))L.to=L.want.to;
+      L.want=null;
+    }
     fixTo(L);link(i);link(i+1);
     renderLegs();saveForm();
   }).catch(function(e){
@@ -191,7 +199,10 @@ function renderLegs(){
       h("div",{class:"leg-head"},[h("span",{class:"badge",text:i===0?"Train 1 · you board":"Train "+(i+1)+" · you change to"}),
         legs.length>2?h("button",{class:"link",type:"button",text:"Remove","aria-label":"Remove train "+(i+1),onclick:function(){legs.splice(i,1);for(var k=1;k<legs.length;k++)link(k);renderLegs();saveForm()}}):null]),
       h("div",{class:"grid"},[
-        h("div",{class:"full"},[h("label",{for:"tn"+i,text:"Train number"}),trainIn,h("div",{class:"train-name",id:"nm"+i},[status])]),
+        h("div",{class:"full"},[h("label",{for:"tn"+i,text:"Train number"}),trainIn,h("div",{class:"train-name",id:"nm"+i},[status]),
+          h("button",{type:"button",class:"link find-toggle","aria-expanded":L.find.open?"true":"false",
+            text:L.find.open?"Hide station search":"Don't know the number? Find trains by station",onclick:function(){toggleFinder(i)}}),
+          L.find.open?finderPanel(L,i):null]),
         h("div",null,[h("label",{for:"fr"+i,text:i===0?"Boarding at":"Changing at"}),from,autoHint]),
         h("div",null,[h("label",{for:"to"+i,text:"Getting off at"}),to]),
         h("div",{class:"full"},[h("label",{for:"dt"+i},["Date you board",L.date?h("span",{class:"day",text:" · "+dayLabel(L.date)}):null]),date,
@@ -205,6 +216,126 @@ function renderLegs(){
   $("addLeg").hidden=legs.length>=MAXLEGS;
   $("reset").hidden=!legs.some(function(L){return L.train});
   markStale();
+}
+
+/* ---------- find trains by station ---------- */
+var stations=null,stationsP=null;
+/* The whole station list (about 8,700 names, ~70 KB compressed) is fetched once, when a station box is first
+   used, and searched here as you type: no request per keystroke. */
+function loadStations(){
+  if(stations)return Promise.resolve(stations);
+  if(!stationsP)stationsP=api("/api/stations").then(function(list){
+    stations=list.map(function(p,k){return {code:p[0],name:p[1],lc:p[1].toLowerCase(),k:k}});return stations;
+  },function(e){stationsP=null;throw e});
+  return stationsP;
+}
+/* Exact code, exact name, name start, code start, word start, anywhere; shorter names first among equals. */
+function findStations(q){
+  q=(q||"").trim().toLowerCase();
+  if(!q||!stations)return [];
+  var uq=q.toUpperCase(),hits=[];
+  stations.forEach(function(s){
+    var sc=s.code===uq?0:s.lc===q?1:s.lc.indexOf(q)===0?2:s.code.indexOf(uq)===0?3:(" "+s.lc).indexOf(" "+q)>=0?4:s.lc.indexOf(q)>=0?5:-1;
+    if(sc>=0)hits.push([sc,s]);
+  });
+  hits.sort(function(a,b){return a[0]-b[0]||a[1].name.length-b[1].name.length||a[1].k-b[1].k});
+  return hits.slice(0,8).map(function(x){return x[1]});
+}
+/* Accessible combobox: type, arrow keys, Enter to pick, Escape to close. */
+function stationBox(o){
+  var listId=o.id+"-l",items=[],act=-1;
+  var input=h("input",{id:o.id,type:"text",role:"combobox","aria-autocomplete":"list","aria-expanded":"false","aria-controls":listId,
+    autocomplete:"off",autocapitalize:"words",spellcheck:"false",placeholder:"Station name or code",value:o.value?o.value.name+" ("+o.value.code+")":""});
+  var list=h("ul",{id:listId,role:"listbox",class:"sbox-list",hidden:true,"aria-label":o.label+" suggestions"});
+  var msg=h("div",{class:"hint sbox-msg",role:"status"});
+  var close=function(){list.hidden=true;input.setAttribute("aria-expanded","false");input.removeAttribute("aria-activedescendant")};
+  var mark=function(){
+    [].forEach.call(list.children,function(li,k){
+      li.setAttribute("aria-selected",k===act?"true":"false");
+      if(k===act){input.setAttribute("aria-activedescendant",li.id);li.scrollIntoView({block:"nearest"})}
+    });
+  };
+  var pick=function(s){input.value=s.name+" ("+s.code+")";o.value=s;close();msg.textContent="";o.onPick(s)};
+  var refresh=function(){
+    if(!stations){msg.textContent="Loading stations…";return}
+    items=findStations(input.value);list.textContent="";act=items.length?0:-1;
+    items.forEach(function(s,k){
+      var li=h("li",{id:listId+"-"+k,role:"option",class:"sbox-opt"},[h("span",{text:s.name}),h("span",{class:"mono",text:s.code})]);
+      li.addEventListener("mousedown",function(e){e.preventDefault();pick(s)});
+      list.appendChild(li);
+    });
+    var open=items.length>0;list.hidden=!open;input.setAttribute("aria-expanded",open?"true":"false");mark();
+    msg.textContent=!open&&input.value.trim().length>=2?"No station matches \u201c"+input.value.trim()+"\u201d.":"";
+  };
+  input.addEventListener("focus",function(){
+    loadStations().then(function(){if(document.activeElement===input&&!o.value)refresh()},
+      function(){msg.textContent="Station search is unavailable right now; you can still type the train number."});
+  });
+  input.addEventListener("input",function(){if(o.value){o.value=null;o.onPick(null)}refresh()});
+  input.addEventListener("keydown",function(e){
+    if(e.key==="ArrowDown"){e.preventDefault();if(list.hidden)refresh();else if(items.length){act=(act+1)%items.length;mark()}}
+    else if(e.key==="ArrowUp"&&items.length){e.preventDefault();act=(act-1+items.length)%items.length;mark()}
+    else if(e.key==="Enter"){e.preventDefault();if(!list.hidden&&act>=0)pick(items[act])}
+    else if(e.key==="Escape"){close()}
+  });
+  input.addEventListener("blur",function(){setTimeout(close,150)});
+  return h("div",{class:"sbox"},[h("label",{for:o.id,text:o.label}),h("div",{class:"sbox-field"},[input,list]),msg]);
+}
+function toggleFinder(i){
+  var L=legs[i],F=L.find;F.open=!F.open;F.err="";
+  if(F.open&&!F.from&&i>0){ /* train 2 usually starts where train 1 ends */
+    var P=legs[i-1],st=P&&stopOf(P,P.to);
+    if(st)F.from={code:st.code,name:st.name};
+  }
+  renderLegs();
+  if(F.open){var f=$(F.from?"ft"+i:"ff"+i);if(f)f.focus()}
+}
+function finderPanel(L,i){
+  var F=L.find;
+  var kids=[
+    h("div",{class:"grid"},[
+      stationBox({id:"ff"+i,label:"From",value:F.from,onPick:function(s){F.from=s;F.results=null;if(s){var t=$("ft"+i);if(t&&!F.to)t.focus()}}}),
+      stationBox({id:"ft"+i,label:"To",value:F.to,onPick:function(s){F.to=s;F.results=null;if(s&&F.from)searchTrains(i)}}),
+    ]),
+    h("div",{class:"finder-bar"},[
+      h("span",{class:"hint flush",text:"Direct trains on "+dayLabel(L.date)+" (change the date below)."}),
+      h("button",{type:"button",class:"ghost",text:F.loading?"Searching…":"Show trains",disabled:F.loading,onclick:function(){searchTrains(i)}}),
+    ]),
+  ];
+  if(F.err)kids.push(h("div",{class:"err",role:"alert",text:F.err}));
+  if(F.results&&F.date===L.date){
+    kids.push(h("p",{class:"hint",role:"status",text:F.results.length?F.results.length+" direct train"+(F.results.length>1?"s":"")+" from "+F.from.name+" to "+F.to.name+" on "+dayLabel(F.date)+".":
+      "No direct train runs from "+F.from.name+" to "+F.to.name+" on "+dayLabel(F.date)+". Try another date, or change at a bigger station on the way."}));
+    if(F.results.length)kids.push(h("ul",{class:"tr-list"},F.results.map(function(t){
+      var gone=t.depMs<Date.now();
+      return h("li",{class:"tr"+(gone?" gone":"")},[
+        h("div",{class:"tr-main"},[
+          h("b",null,[h("span",{class:"mono",text:t.number}),document.createTextNode(" "+t.name)]),
+          h("span",{class:"tr-times"},[h("b",{text:t.depTime}),document.createTextNode(" → "),h("b",{text:t.arrTime}),
+            t.arrDayOffset?h("span",{class:"plus-day",text:" +"+t.arrDayOffset+" day"}):null,
+            document.createTextNode(" · "+dur(t.durationMin)+(t.type?" · "+t.type:"")+(gone?" · already left":""))]),
+        ]),
+        h("button",{type:"button",class:"ghost",text:"Choose","aria-label":"Choose train "+t.number+" "+t.name,onclick:function(){chooseTrain(i,t)}}),
+      ]);
+    })));
+  }
+  return h("div",{class:"finder",role:"group","aria-label":"Find trains by station for train "+(i+1)},kids);
+}
+function searchTrains(i){
+  var L=legs[i],F=L.find;F.err="";
+  if(!F.from||!F.to){F.err="Choose both stations from the suggestions.";renderLegs();return}
+  if(F.from.code===F.to.code){F.err="From and To must be different stations.";renderLegs();return}
+  var date=L.date;
+  F.loading=true;F.results=null;renderLegs();
+  api("/api/between/"+encodeURIComponent(F.from.code)+"/"+encodeURIComponent(F.to.code)+"/"+date).then(function(j){
+    F.loading=false;F.results=j.trains;F.date=date;renderLegs();
+  }).catch(function(e){F.loading=false;F.err=e.message;renderLegs()});
+}
+function chooseTrain(i,t){
+  var L=legs[i],F=L.find;
+  L.train=t.number;L.date=F.date||L.date;L.want={from:F.from.code,to:F.to.code};
+  F.open=false;F.results=null;
+  lookup(i,true).then(function(){var n=legs[i+1];var f=n&&!n.info?$("tn"+(i+1)):$("go");if(f)f.focus()});
 }
 
 /* ---------- remembering the journey (this browser only) ---------- */

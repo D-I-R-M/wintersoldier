@@ -15,5 +15,5 @@ export const handler = async (event: APIGatewayProxyEventV2): Promise<APIGateway
     body,
     ip: event.requestContext.http.sourceIp,
   });
-  return { statusCode: res.status, headers: res.headers, body: res.body };
+  return { statusCode: res.status, headers: res.headers, body: res.body, isBase64Encoded: res.isBase64Encoded === true };
 };

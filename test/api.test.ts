@@ -271,3 +271,50 @@ describe("API security", () => {
     expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<link"));
   });
 });
+
+describe("find trains by station", () => {
+  const TMR = addDays(TODAY, 1);
+  it("serves the station list gzip-compressed, fetched from the provider once and then from storage", async () => {
+    const { gunzipSync } = await import("node:zlib");
+    const { call, deps } = await setup();
+    const rail = (await deps.rail()) as FakeRail;
+    const r = await call("GET", "/api/stations", undefined, { "accept-encoding": "gzip, deflate, br" });
+    expect(r.status).toBe(200);
+    expect(r.headers["content-encoding"]).toBe("gzip");
+    expect(r.isBase64Encoded).toBe(true);
+    expect(r.headers["cache-control"]).toContain("max-age=86400");
+    const list = JSON.parse(gunzipSync(Buffer.from(r.body, "base64")).toString("utf8")) as [string, string][];
+    expect(list).toContainEqual(["YYY", "Yburg Jn"]);
+    // a client that does not accept gzip gets plain JSON
+    const plain = await call("GET", "/api/stations", undefined, {}, "9.9.9.9");
+    expect(JSON.parse(plain.body)).toContainEqual(["XXX", "Xville"]);
+    expect(rail.calls.filter((c) => c === "stations")).toHaveLength(1);
+  });
+
+  it("lists direct trains between two stations by departure, with times for the day", async () => {
+    const { call, deps } = await setup();
+    const rail = (await deps.rail()) as FakeRail;
+    const r = await call("GET", `/api/between/yyy/ZZZ/${TMR}`);
+    expect(r.status).toBe(200);
+    const j = JSON.parse(r.body);
+    expect(j.from).toBe("YYY");
+    expect(j.trains.map((t: { number: string }) => t.number)).toEqual(["22001", "22002"]);
+    expect(j.trains[0]).toMatchObject({ depTime: "10:40", arrTime: "15:00", arrDayOffset: 0, durationMin: 260 });
+    expect(j.trains[0].arrMs - j.trains[0].depMs).toBe(260 * 60_000);
+    // cached: a second search costs the provider nothing (and is shared with the alternatives search)
+    await call("GET", `/api/between/YYY/ZZZ/${TMR}`);
+    expect(rail.calls.filter((c) => c.startsWith("between:"))).toHaveLength(1);
+  });
+
+  it("rejects bad searches without calling the provider", async () => {
+    const { call, deps } = await setup();
+    const rail = (await deps.rail()) as FakeRail;
+    expect((await call("GET", `/api/between/YYY/YYY/${TMR}`)).status).toBe(400);
+    expect((await call("GET", `/api/between/YYY/ZZZ/2030-01-01`)).status).toBe(400);
+    expect((await call("GET", `/api/between/YYY/ZZZ/2026-02-30`)).status).toBe(400);
+    expect((await call("GET", `/api/between/Y%2FY/ZZZ/${TMR}`)).status).toBe(404);
+    expect(rail.calls.filter((c) => c.startsWith("between:"))).toHaveLength(0);
+    // browsers on other sites cannot use it either
+    expect((await call("GET", `/api/between/YYY/ZZZ/${TMR}`, undefined, { origin: "https://evil.example" })).status).toBe(403);
+  });
+});

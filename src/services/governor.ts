@@ -91,5 +91,8 @@ export class BudgetedRail implements RailProvider {
   between(from: string, to: string, date: string): Promise<TrainBetweenEntry[]> {
     return this.spend(() => this.inner.between(from, to, date));
   }
+  stations(): Promise<[string, string][]> {
+    return this.spend(() => this.inner.stations());
+  }
 }
 

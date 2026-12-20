@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { z } from "zod";
 import type { Deps } from "./context";
 import { errInfo, log } from "./log";
@@ -9,6 +10,7 @@ import {
   ValidationError,
   type Advice,
 } from "./services/advisor";
+import { stationListGz, StationNotFoundError, trainsBetween } from "./services/finder";
 import { budgetState } from "./services/governor";
 import { DataUnavailableError, SignalLoader, UnknownTrainError } from "./services/signals";
 import {
@@ -35,6 +37,8 @@ export interface HttpResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** body is base64 of binary content (used for the gzip-compressed station list) */
+  isBase64Encoded?: boolean;
 }
 
 const MAX_BODY = 8 * 1024;
@@ -249,6 +253,36 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
       );
     }
 
+    if (method === "GET" && path === "/api/stations") {
+      if (!(await rateLimit(deps, `st#${ck}`, 20, 60))) return json(429, { error: "Too many requests" });
+      const st = await stationListGz(deps);
+      if (!st) return json(503, { error: "The station list is unavailable right now. You can still enter train numbers." });
+      const headers = {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "public, max-age=86400",
+        vary: "accept-encoding",
+        ...secHeaders(),
+      };
+      // Every browser accepts gzip; send plain JSON only to clients that say they cannot.
+      if (/\bgzip\b/.test(req.headers["accept-encoding"] ?? "")) {
+        return { status: 200, headers: { ...headers, "content-encoding": "gzip" }, body: st.gz.toString("base64"), isBase64Encoded: true };
+      }
+      return { status: 200, headers, body: gunzipSync(st.gz).toString("utf8") };
+    }
+
+    const btw = /^\/api\/between\/([A-Za-z0-9]{1,8})\/([A-Za-z0-9]{1,8})\/(\d{4}-\d{2}-\d{2})$/.exec(path);
+    if (method === "GET" && btw) {
+      if (!(await rateLimit(deps, `bt#${ck}`, 20, 60))) return json(429, { error: "Too many requests" });
+      const from = btw[1]!.toUpperCase();
+      const to = btw[2]!.toUpperCase();
+      const date = btw[3]!;
+      if (!isDateString(date)) throw new ValidationError("date must be YYYY-MM-DD");
+      if (from === to) throw new ValidationError("From and To must be different stations");
+      checkDates([{ train: "-", from, to, date }], deps.now());
+      const trains = await trainsBetween(deps, from, to, date);
+      return json(200, { from, to, date, trains }, { "cache-control": "private, max-age=600" });
+    }
+
     if (method === "POST" && path === "/api/advice") {
       if (!(await rateLimit(deps, `adv#${ck}`, 30, 60))) return json(429, { error: "Too many requests" });
       const body = adviceSchema.parse(parseJson(req.body));
@@ -346,6 +380,7 @@ function errorResponse(e: unknown): HttpResponse {
   }
   if (e instanceof ValidationError) return json(400, { error: e.message });
   if (e instanceof UnknownTrainError) return json(404, { error: e.message });
+  if (e instanceof StationNotFoundError) return json(404, { error: e.message });
   if (e instanceof DataUnavailableError) return json(503, { error: e.message });
   if (e instanceof ProviderError) return json(502, { error: "The railway data provider returned an error. Try again shortly." });
   log.error("unhandled", errInfo(e));

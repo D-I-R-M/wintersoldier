@@ -123,6 +123,28 @@ select:disabled{color:var(--muted);opacity:.8}
 .actions{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}
 .actions .primary{padding-left:28px;padding-right:28px}
 
+/* ---- find trains by station ---- */
+.find-toggle{display:inline-block;margin-top:4px;padding:4px 0;font-size:14px;text-align:left}
+.finder{margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.finder .grid{margin-bottom:8px}
+.finder input{background:var(--surface)}
+.finder-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.finder-bar .hint{margin:0}
+.sbox-field{position:relative}
+.sbox-list{position:absolute;z-index:5;left:0;right:0;top:100%;margin:4px 0 0;padding:4px;list-style:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(15,30,45,.14);max-height:280px;overflow:auto}
+.sbox-opt{display:flex;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:6px;cursor:pointer}
+.sbox-opt .mono{color:var(--muted)}
+.sbox-opt[aria-selected="true"],.sbox-opt:hover{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.sbox-msg:empty{display:none}
+.tr-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.tr{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.tr.gone{opacity:.6}
+.tr-main{min-width:0}
+.tr-main>b{display:block}
+.tr-times{display:block;font-size:14px;color:var(--muted)}
+.tr-times b{color:var(--ink)}
+.plus-day{color:var(--risky);font-weight:600;font-size:12px}
+
 /* ---- results ---- */
 .verdict:focus{outline:none}
 .verdict:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:2px}
