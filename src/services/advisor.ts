@@ -205,10 +205,21 @@ function stopView(s: StopPrediction): StopView {
   };
 }
 
+/** Departure view: times are measured from the scheduled departure (not arrival), and never earlier than it. */
 function depView(s: StopPrediction): StopView {
   const v = stopView(s);
   const delay = Math.max(0, s.mu);
-  return { ...v, schedMs: s.schedDep, p50Ms: s.schedDep + delay * MIN_MS, delayMin: Math.round(delay) };
+  const p80 = Math.max(0, v.delayP80Min);
+  const p90 = Math.max(0, (v.p90Ms - s.schedArr) / MIN_MS);
+  return {
+    ...v,
+    schedMs: s.schedDep,
+    p50Ms: s.schedDep + delay * MIN_MS,
+    p80Ms: s.schedDep + p80 * MIN_MS,
+    p90Ms: s.schedDep + p90 * MIN_MS,
+    delayMin: Math.round(delay),
+    delayP80Min: p80,
+  };
 }
 
 export function legView(p: LegPlan): LegView {
@@ -486,13 +497,12 @@ export interface AdviceInput {
 
 export async function advise(ctx: AdvisorCtx, input: AdviceInput): Promise<Advice> {
   const plans: LegPlan[] = [];
-  for (let i = 0; i < input.legs.length; i++) {
-    const leg = input.legs[i]!;
-    const p = await buildLegPlan(ctx, leg);
-    if (p.schedAlight < ctx.now - 3 * 3600_000) {
-      throw new ValidationError(`Leg ${i + 1} (${leg.train} on ${leg.date}) has already finished`);
-    }
-    plans.push(p);
+  for (const leg of input.legs) plans.push(await buildLegPlan(ctx, leg));
+  // Only a journey that is over is rejected. Rejecting as soon as the first train had arrived stopped
+  // three- and four-train journeys from being assessed (and alerted) while later connections were still ahead.
+  const last = plans[plans.length - 1]!;
+  if (last.schedAlight < ctx.now - 3 * 3600_000) {
+    throw new ValidationError(`This journey has already finished (${last.leg.train} was due at ${last.leg.to} on ${last.leg.date})`);
   }
   const connections: ConnectionView[] = [];
   for (let i = 0; i + 1 < plans.length; i++) {

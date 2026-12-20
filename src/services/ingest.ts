@@ -12,6 +12,7 @@ import {
   putIngestHealth,
   putRun,
   putStationGeo,
+  releaseLease,
   type IngestHealth,
 } from "../store/repos";
 import { addDays, istDate, MIN_MS } from "../time";
@@ -27,20 +28,31 @@ export interface IngestResult extends IngestHealth {
  * Polls live running status for the watched trains and stores every observation. These snapshots are
  * what the predictor reads ("today's running status") and what the nightly job scores forecasts against.
  */
-export async function runIngest(args: {
+interface IngestArgs {
   db: Db;
   cfg: Config;
   rail: BudgetedRail;
   now: number;
   deadlineMs: number; // wall-clock time after which we stop starting new calls
   backfillPerRun?: number;
-}): Promise<IngestResult> {
-  const { db, cfg, rail, now } = args;
+}
+
+export async function runIngest(args: IngestArgs): Promise<IngestResult> {
+  const { db, now } = args;
   const out: IngestResult = { at: now, polled: 0, failed: 0, skippedForBudget: 0, considered: 0 };
   if (!(await db.lease("ingest", 10 * MIN_MS, now))) {
     log.info("ingest already running; skipping");
     return out;
   }
+  try {
+    return await ingestLocked(args, out);
+  } finally {
+    await releaseLease(db, "ingest"); // the lock only guards against overlap; free it when done
+  }
+}
+
+async function ingestLocked(args: IngestArgs, out: IngestResult): Promise<IngestResult> {
+  const { db, cfg, rail, now } = args;
   await syncWatchFromJourneys(db, cfg, now);
   const watch = await listWatch(db, now);
   const due = watch

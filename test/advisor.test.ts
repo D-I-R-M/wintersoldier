@@ -183,3 +183,62 @@ describe("deps helper", () => {
     expect(mkDeps(null).deps.cfg.topicArn).toBe("arn:test");
   });
 });
+
+describe("journeys in progress", () => {
+  const todayLegs = [
+    { train: "12001", from: "XXX", to: "YYY", date: TODAY },
+    { train: "22001", from: "YYY", to: "ZZZ", date: TODAY },
+  ];
+  const at = async (now: number) => {
+    const rail = worldWithLateA();
+    const db = new MemoryDb(() => now);
+    await seedQuota(db);
+    const loader = new SignalLoader(db, rail, new FakeWeather(), now);
+    const ctx = await makeCtx(db, testConfig, rail, loader, now, { logPredictions: false, alternatives: false });
+    return advise(ctx, { legs: todayLegs, minTransferMin: 20 });
+  };
+  const HOUR = 3_600_000;
+  const midnight = NOW - 20 * HOUR; // NOW is 20:00 IST
+
+  it("keeps assessing after the first train has arrived while a later train is still ahead", async () => {
+    // 14:00: train 1 was due at 10:00 (more than 3 h ago) but train 2 only arrives at 15:00.
+    const advice = await at(midnight + 14 * HOUR);
+    expect(advice.connections).toHaveLength(1);
+    // train 1 actually arrived 90 min late, after train 2 had left: the miss is certain
+    expect(advice.connections[0]!.risk.pMiss).toBeGreaterThan(0.9);
+  });
+
+  it("still rejects a journey that is completely over", async () => {
+    await expect(at(NOW)).rejects.toBeInstanceOf(ValidationError); // 20:00: last train was due at 15:00
+  });
+});
+
+describe("departure times", () => {
+  it("measures the departing train's worst case from its departure, never earlier than scheduled", async () => {
+    const { advice } = await run(worldWithLateA());
+    const from = advice.legs[1]!.from;
+    expect(from.p80Ms).toBeGreaterThanOrEqual(from.p50Ms);
+    expect(from.p90Ms).toBeGreaterThanOrEqual(from.p80Ms);
+    expect(from.p50Ms).toBeGreaterThanOrEqual(from.schedMs);
+    expect(from.p80Ms - from.schedMs).toBe(from.delayP80Min * 60_000);
+  });
+});
+
+describe("finished runs", () => {
+  it("are not fetched again from the provider: a completed run cannot change", async () => {
+    const rail = worldWithLateA();
+    const db = new MemoryDb(() => NOW);
+    const { putRun } = await import("../src/store/repos");
+    const done = mkLive(trainA(), TODAY, [90, 90, 90], 3, NOW - 5 * 3_600_000); // fetched 5 h ago, all stops reached
+    await putRun(db, done);
+    const loader = new SignalLoader(db, rail, new FakeWeather(), NOW);
+    const r = await loader.runFor("12001", TODAY);
+    expect(r?.startDate).toBe(TODAY);
+    expect(rail.calls.filter((c) => c.startsWith("live:12001"))).toEqual([]);
+    // an unfinished run of the same age is refreshed
+    await putRun(db, mkLive(trainA(), addDays(TODAY, -1), [30, 30, 30], 1, NOW - 5 * 3_600_000));
+    rail.addRun(mkLive(trainA(), addDays(TODAY, -1), [30, 30, 30], 3), false);
+    await loader.runFor("12001", addDays(TODAY, -1));
+    expect(rail.calls).toContain(`live:12001:${addDays(TODAY, -1)}`);
+  });
+});

@@ -33,6 +33,13 @@ export class UnknownTrainError extends Error {
   }
 }
 
+/** True once a run is over: cancelled, or its last stop has an actual arrival. */
+export function isFinal(run: LiveRun): boolean {
+  if (run.cancelled) return true;
+  const last = run.stops[run.stops.length - 1];
+  return !!last && (last.actArr !== null || last.actDep !== null);
+}
+
 export interface LoaderOptions {
   /** Cached live status older than this triggers a refresh (if the budget allows). */
   liveMaxAgeMin: number;
@@ -115,6 +122,9 @@ export class SignalLoader {
   async runFor(no: string, date: string): Promise<LiveRun | null> {
     const cached = (await getRun(this.db, no, date)) ?? null;
     if (cached && this.now - cached.fetchedAt < this.opts.liveMaxAgeMin * MIN_MS) return cached;
+    // A run that has reached its destination (or was cancelled) will not change: re-fetching it on every
+    // 30-minute check of a journey in progress only spent provider quota.
+    if (cached && isFinal(cached)) return cached;
     return (await this.refresh(no, date)) ?? cached;
   }
 

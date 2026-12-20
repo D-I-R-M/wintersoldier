@@ -205,6 +205,11 @@ export async function syncWatch(
   desired: Map<string, Pick<WatchItem, "priority" | "intervalMin" | "reasons" | "dates">>,
   now: number,
 ) {
+  // Drop trains no journey needs any more (journey ended or was deleted). Leaving them until their expiry
+  // kept them polled for up to 36 hours, spending quota and stopping the governor from seeing "idle".
+  for (const old of await db.query<Item & { train?: string }>({ pk: "WATCH" })) {
+    if (!desired.has(old.sk)) await db.delete("WATCH", old.sk);
+  }
   for (const [train, w] of desired) {
     await db.update("WATCH", train, {
       train,
@@ -233,6 +238,11 @@ export async function listWatch(db: Db, now: number): Promise<WatchItem[]> {
 }
 export async function markPolled(db: Db, train: string, now: number) {
   await db.update("WATCH", train, { lastPolledAt: now });
+}
+
+/** Give back a lease taken with db.lease() once the job is done. */
+export async function releaseLease(db: Db, name: string) {
+  await db.delete(`LOCK#${name}`, "V");
 }
 
 // ---------- generic short-lived cache ----------

@@ -255,24 +255,37 @@ function watch(){
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){msg.className="err";msg.textContent="Enter a valid e-mail address.";return}
   var b=$("watch");b.disabled=true;
   api("/api/journeys",{method:"POST",body:{legs:lastRequest.legs,minTransferMin:lastRequest.minTransferMin,email:email}}).then(function(j){
-    var s=store();s.push({id:j.id,token:j.token,label:lastRequest.legs.map(function(l){return l.train}).join(" → "),date:lastRequest.legs[0].date});saveStore(s);
+    var s=store();s.push({id:j.id,token:j.token,label:lastRequest.legs.map(function(l){return l.train}).join(" → "),date:lastRequest.legs[0].date,expiresAt:j.expiresAt});saveStore(s);
     msg.textContent="Watching. Open the confirmation e-mail from AWS Notifications and click Confirm subscription; alerts start after that. (Check spam.)";
     renderMine();
   }).catch(function(e){msg.className="err";msg.textContent=e.message}).then(function(){b.disabled=false});
 }
+/* Journeys end on the server 6 h after the last arrival; forget them here too (older entries without
+   expiresAt are kept until a week after the first train). */
+function pruneEnded(){
+  var now=Date.now(),cut=addDays(istToday(),-7);
+  var s=store(),keep=s.filter(function(j){return j.expiresAt?j.expiresAt>now:j.date>=cut});
+  if(keep.length!==s.length)saveStore(keep);
+}
+function forgetJourney(id){saveStore(store().filter(function(x){return x.id!==id}));renderMine()}
 function renderMine(){
+  pruneEnded();
   var s=store(),box=$("mine"),list=$("mineList");
   list.textContent="";box.hidden=s.length===0;
-  s.forEach(function(j,idx){
+  s.forEach(function(j){
     var row=h("div",{class:"row",},[
       h("div",null,[h("b",{class:"mono",text:j.label}),h("div",{class:"muted",text:"first train on "+j.date})]),
       h("button",{type:"button",text:"Check now",onclick:function(){
-        api("/api/journeys/"+encodeURIComponent(j.id),{token:j.token}).then(function(r){renderResult(r.advice,true)}).catch(function(e){$("formErr").textContent=e.message});
+        $("formErr").textContent="";
+        api("/api/journeys/"+encodeURIComponent(j.id),{token:j.token}).then(function(r){renderResult(r.advice,true)}).catch(function(e){
+          if(e.status===404){forgetJourney(j.id);$("formErr").textContent="That journey is no longer being watched (it has ended or was stopped), so it was removed from this list."}
+          else $("formErr").textContent=e.message;
+        });
       }}),
       h("button",{type:"button",text:"Stop watching",onclick:function(){
         /* Forget the token only once the server has deleted the journey (or no longer has it): dropping it after a
            network error would leave alerts running with no way left to stop them from this page. */
-        var forget=function(){saveStore(store().filter(function(x){return x.id!==j.id}));renderMine()};
+        var forget=function(){forgetJourney(j.id)};
         api("/api/journeys/"+encodeURIComponent(j.id),{method:"DELETE",token:j.token}).then(forget,function(e){
           if(e.status===404)forget();
           else $("formErr").textContent="Could not stop watching right now ("+e.message+"). Please try again.";

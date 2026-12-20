@@ -156,3 +156,32 @@ describe("Open-Meteo client", () => {
     expect(out[0]![0]!.rh).toBeNull();
   });
 });
+
+describe("retry behaviour", () => {
+  it("Open-Meteo: does not retry a 4xx, retries a 5xx, and does not pause after the last attempt", async () => {
+    const { OpenMeteoClient } = await import("../src/providers/weather");
+    let calls = 0;
+    const bad = new OpenMeteoClient({ fetchImpl: (async () => { calls++; return new Response("no", { status: 400 }); }) as typeof fetch, retryBaseMs: 1 });
+    await expect(bad.hourly([{ lat: 28.6, lng: 77.2 }])).rejects.toThrow(/HTTP 400/);
+    expect(calls).toBe(1);
+    calls = 0;
+    const down = new OpenMeteoClient({ fetchImpl: (async () => { calls++; return new Response("x", { status: 503 }); }) as typeof fetch, retryBaseMs: 60 });
+    const t0 = Date.now();
+    await expect(down.hourly([{ lat: 28.6, lng: 77.2 }])).rejects.toThrow(/HTTP 503/);
+    expect(calls).toBe(3);
+    expect(Date.now() - t0).toBeLessThan(60 + 180 + 300); // pauses 60 + 180 only (it used to add 540 more)
+  });
+  it("RailRadar: does not pause after the last failed attempt", async () => {
+    const { RailRadarClient } = await import("../src/providers/railradar");
+    let calls = 0;
+    const c = new RailRadarClient({
+      apiKey: async () => "k",
+      retryBaseMs: 60,
+      fetchImpl: (async () => { calls++; return new Response(JSON.stringify({ success: false }), { status: 503 }); }) as typeof fetch,
+    });
+    const t0 = Date.now();
+    await expect(c.schedule("12001")).rejects.toThrow();
+    expect(calls).toBe(3);
+    expect(Date.now() - t0).toBeLessThan(60 + 180 + 300);
+  });
+});

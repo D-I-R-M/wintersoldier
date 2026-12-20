@@ -50,7 +50,14 @@ export function subjectFor(kind: MessageKind, c: ConnectionView | null, advice: 
     return clean(`Fog Mode: ${clampPct(c.risk.pMiss)}% risk of missing your ${c.station.name} connection`);
   }
   if (kind === "clear" && c) return clean(`Fog Mode: your ${c.station.name} connection looks safe again`);
-  if (kind === "eve") return clean(`Fog Mode: tomorrow's journey is ${advice.overall === "safe" ? "looking fine" : "at risk"}`);
+  // Briefings can carry an alert that fell due in the same run, so their subject leads with the worst risk.
+  const worst = [...advice.connections].sort((a, b) => b.risk.pMiss - a.risk.pMiss)[0];
+  const atRisk = worst && (worst.risk.class === "risky" || worst.risk.class === "likely-miss");
+  if (kind === "eve") {
+    if (atRisk) return clean(`Fog Mode: ${clampPct(worst.risk.pMiss)}% risk of missing your ${worst.station.name} connection tomorrow`);
+    return clean(`Fog Mode: tomorrow's journey ${advice.overall === "watch" ? "is tight but should work" : "looks fine"}`);
+  }
+  if (atRisk) return clean(`Fog Mode: before you leave, ${clampPct(worst.risk.pMiss)}% risk of missing your ${worst.station.name} connection`);
   return clean("Fog Mode: check before you leave home");
 }
 

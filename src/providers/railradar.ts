@@ -141,8 +141,9 @@ export class RailRadarClient implements RailProvider {
     const url = new URL(this.base + path);
     for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
     const key = await this.o.apiKey();
+    const ATTEMPTS = 3;
     let lastErr: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       try {
         const res = await this.f(url, {
           headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
@@ -171,7 +172,8 @@ export class RailRadarClient implements RailProvider {
         if (e instanceof QuotaExhaustedError || e instanceof RateLimitedError) throw e;
         lastErr = e; // network error / timeout / 5xx
       }
-      await new Promise((r) => setTimeout(r, (this.o.retryBaseMs ?? 300) * 3 ** attempt));
+      // No pause after the last attempt: it only delayed the error (2.7 s inside a 29 s API request).
+      if (attempt < ATTEMPTS - 1) await new Promise((r) => setTimeout(r, (this.o.retryBaseMs ?? 300) * 3 ** attempt));
     }
     if (lastErr instanceof ProviderError) throw lastErr;
     throw new ProviderError(`Provider unreachable: ${(lastErr as Error)?.message ?? "unknown"}`, 503, "UNREACHABLE", true);

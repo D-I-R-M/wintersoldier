@@ -4,6 +4,7 @@ import { BudgetedRail, BudgetExceededError, budgetState, nextReset } from "../sr
 import { runIngest } from "../src/services/ingest";
 import { runEvaluation } from "../src/services/evaluate";
 import { decideMessages, runMonitor } from "../src/services/monitor";
+import { subjectFor } from "../src/services/messages";
 import { SignalLoader } from "../src/services/signals";
 import { QuotaExhaustedError } from "../src/providers/errors";
 import { MemoryDb } from "../src/store/db";
@@ -245,6 +246,91 @@ describe("monitor decisions", () => {
     expect(decideMessages(j, advice(0, null), at(1)).map((m) => m.kind)).toContain("leave");
     expect(decideMessages(j, advice(0, null), at(5)).map((m) => m.kind)).not.toContain("leave");
   });
+  it("sends one e-mail, not two, when an alert falls due during the evening briefing", () => {
+    const j = journey();
+    const msgs = decideMessages(j, advice(0.7), NOW); // 20:00 the evening before, 70% risk
+    expect(msgs.filter((m) => !m.silent).map((m) => m.kind)).toEqual(["eve"]);
+    // the alert is still recorded (silently), so it is not sent separately half an hour later
+    expect(msgs.find((m) => m.kind === "alert")?.silent).toBe(true);
+  });
+  it("sends only the leave-home e-mail when both briefings are due at once", () => {
+    // departs 00:30 tomorrow: at 20:00 today it is both "the evening before" and "within 6 hours"
+    const j = journey({ firstDepartureMs: istMidnight(TOMORROW) + 30 * 60_000 });
+    const msgs = decideMessages(j, advice(0, null), NOW);
+    expect(msgs.filter((m) => !m.silent).map((m) => m.kind)).toEqual(["leave"]);
+    expect(msgs.find((m) => m.kind === "eve")?.silent).toBe(true);
+  });
+  it("keeps separate alerts outside the briefing windows", () => {
+    const j = journey();
+    const msgs = decideMessages(j, advice(0.7), istMidnight(TODAY) + 14 * HOUR_MS); // 14:00
+    expect(msgs.map((m) => [m.kind, !!m.silent])).toEqual([["alert", false]]);
+  });
+});
+
+describe("briefing subjects", () => {
+  const conn = (pMiss: number, cls: string) => ({ station: { code: "YYY", name: "Yburg Jn" }, risk: { pMiss, class: cls } });
+  const adv = (pMiss: number, cls: string) => ({ overall: cls, connections: [conn(pMiss, cls)] }) as never;
+  it("lead with the risk when a connection is at risk", () => {
+    expect(subjectFor("eve", null, adv(0.62, "likely-miss"))).toBe("Fog Mode: 62% risk of missing your Yburg Jn connection tomorrow");
+    expect(subjectFor("leave", null, adv(0.45, "risky"))).toMatch(/before you leave, 45% risk of missing your Yburg Jn connection/);
+  });
+  it("say tight or fine otherwise, and stay plain ASCII", () => {
+    expect(subjectFor("eve", null, adv(0.2, "watch"))).toBe("Fog Mode: tomorrow's journey is tight but should work");
+    expect(subjectFor("eve", null, adv(0.02, "safe"))).toBe("Fog Mode: tomorrow's journey looks fine");
+    expect(subjectFor("leave", null, adv(0.02, "safe"))).toBe("Fog Mode: check before you leave home");
+    expect(subjectFor("eve", null, adv(0.62, "likely-miss"))).toMatch(/^[\x20-\x7e]{1,100}$/);
+  });
+});
+
+describe("locks, watch list and evaluation retries", () => {
+  it("frees the monitor and ingest locks when a run ends", async () => {
+    const rail = worldWithLateA();
+    const { db, deps, notifier } = mkDeps(rail);
+    await seedQuota(db);
+    const b = await deps.budgetedRail("ingest", NOW);
+    await runMonitor({ db, cfg: testConfig, rail: b, weather: new FakeWeather(), notifier, now: NOW });
+    expect(await db.lease("monitor", 60_000, NOW)).toBe(true); // a manual run right after is not skipped
+    await runIngest({ db, cfg: testConfig, rail: b!, now: NOW, deadlineMs: Date.now() + 5000, backfillPerRun: 0 });
+    expect(await db.lease("ingest", 60_000, NOW)).toBe(true);
+  });
+
+  it("stops polling a journey's trains as soon as the journey is gone", async () => {
+    const rail = worldWithLateA();
+    const { db } = mkDeps(rail);
+    await seedQuota(db, 2300); // ~100 requests a day for the 23 days to the reset: below the on-demand cap
+    await putSchedule(db, trainA());
+    await putJourney(db, journey());
+    const b = new BudgetedRail(rail, db, "ingest", 50, () => NOW);
+    await runIngest({ db, cfg: testConfig, rail: b, now: NOW, deadlineMs: Date.now() + 5000, backfillPerRun: 0 });
+    expect((await listWatch(db, NOW)).map((w) => w.train)).toContain("12001");
+    const watching = await budgetState(db, testConfig, NOW);
+    expect(watching.onDemandLeft).toBeLessThan(watching.dailyAllowance * 0.5); // only the reserve while watching
+    const { deleteJourney } = await import("../src/store/repos");
+    await deleteJourney(db, "jtest12345");
+    const later = NOW + 15 * 60_000;
+    await runIngest({ db, cfg: testConfig, rail: b, now: later, deadlineMs: Date.now() + 5000, backfillPerRun: 0 });
+    expect(await listWatch(db, later)).toEqual([]);
+    // and with nothing watched, the polling allowance is lent to on-demand checks again
+    const st = await budgetState(db, testConfig, later);
+    expect(st.onDemandLeft).toBeGreaterThan(st.dailyAllowance * 0.5);
+  });
+
+  it("lets the nightly evaluation be retried after a failure", async () => {
+    const db = new MemoryDb(() => NOW);
+    const later = NOW + 3 * 24 * HOUR_MS;
+    const realQuery = db.query.bind(db);
+    let fail = true;
+    db.query = (async (q: Parameters<typeof realQuery>[0]) => {
+      if (fail && q.pk.startsWith("PRED#")) throw new Error("throttled");
+      return realQuery(q);
+    }) as typeof db.query;
+    await expect(runEvaluation(db, later)).rejects.toThrow("throttled");
+    fail = false;
+    // not "already done": the failed attempt released its claim on the day
+    expect(await db.get("EVALDONE", addDays(TODAY, 1))).toBeUndefined();
+    await runEvaluation(db, later); // runs (no predictions, so it returns null), and now the day is claimed
+    expect(await db.get("EVALDONE", addDays(TODAY, 1))).toBeDefined();
+  });
 });
 
 describe("monitor end to end", () => {
@@ -257,6 +343,8 @@ describe("monitor end to end", () => {
     const r = await runMonitor({ db, cfg: testConfig, rail: b, weather: new FakeWeather(), notifier, now: NOW });
     expect(r.checked).toBe(1);
     const kinds = notifier.sent.map((m) => m.subject);
+    // 20:00 the evening before: the alert travels inside the evening briefing, one e-mail in total
+    expect(notifier.sent).toHaveLength(1);
     expect(kinds.some((s) => /risk of missing/.test(s))).toBe(true);
     const alert = notifier.sent.find((m) => /risk of missing/.test(m.subject))!;
     expect(alert.body).toMatch(/What to take instead/);

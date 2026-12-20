@@ -173,9 +173,16 @@ function checkDates(legs: LegInput[], now: number) {
   }
 }
 
-async function runAdvice(deps: Deps, legs: LegInput[], minTransfer: number, opts: { alternatives: boolean }): Promise<Advice> {
+async function runAdvice(
+  deps: Deps,
+  legs: LegInput[],
+  minTransfer: number,
+  opts: { alternatives: boolean; stored?: boolean },
+): Promise<Advice> {
   const now = deps.now();
-  checkDates(legs, now);
+  // New requests must fall in the booking window. A stored journey was checked when it was created; checking
+  // again made "Check now" fail on multi-day journeys once the first train's date was more than a day old.
+  if (!opts.stored) checkDates(legs, now);
   const rail = await deps.budgetedRail("ondemand", now);
   const loader = new SignalLoader(deps.db, rail, deps.weather, now);
   const ctx = await makeCtx(deps.db, deps.cfg, rail, loader, now, { logPredictions: false, alternatives: opts.alternatives });
@@ -305,7 +312,7 @@ export async function handleRequest(deps: Deps, req: HttpRequest): Promise<HttpR
         await deleteJourney(deps.db, j.id);
         return json(200, { deleted: true });
       }
-      const advice = await runAdvice(deps, j.legs, j.minTransferMin, { alternatives: true });
+      const advice = await runAdvice(deps, j.legs, j.minTransferMin, { alternatives: true, stored: true });
       return json(200, {
         id: j.id,
         legs: j.legs,

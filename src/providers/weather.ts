@@ -21,6 +21,7 @@ export interface OpenMeteoOptions {
   apiKey?: () => Promise<string | undefined>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  retryBaseMs?: number;
 }
 
 interface OmSeries {
@@ -53,21 +54,27 @@ export class OpenMeteoClient implements WeatherProvider {
     url.searchParams.set("forecast_days", "5");
     if (key) url.searchParams.set("apikey", key);
 
+    const ATTEMPTS = 3;
     let lastErr: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      let res: Response | undefined;
       try {
-        const res = await this.f(url, { signal: AbortSignal.timeout(this.o.timeoutMs ?? 10_000) });
+        res = await this.f(url, { signal: AbortSignal.timeout(this.o.timeoutMs ?? 10_000) });
+      } catch (e) {
+        lastErr = e; // network error or timeout: retry
+      }
+      if (res) {
         if (res.ok) {
           const body = (await res.json()) as OmSeries | OmSeries[];
           const arr = Array.isArray(body) ? body : [body];
           return arr.map(toHours);
         }
+        // A 4xx other than 429 will not succeed on retry. (It used to be thrown inside the try block, caught,
+        // and retried anyway, adding about 5 s to every such failure.)
         if (res.status < 500 && res.status !== 429) throw new Error(`Open-Meteo HTTP ${res.status}`);
         lastErr = new Error(`Open-Meteo HTTP ${res.status}`);
-      } catch (e) {
-        lastErr = e;
       }
-      await new Promise((r) => setTimeout(r, 400 * 3 ** attempt));
+      if (attempt < ATTEMPTS - 1) await new Promise((r) => setTimeout(r, (this.o.retryBaseMs ?? 400) * 3 ** attempt));
     }
     throw lastErr instanceof Error ? lastErr : new Error("Open-Meteo unreachable");
   }

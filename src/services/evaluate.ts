@@ -24,6 +24,17 @@ export async function runEvaluation(db: Db, now: number): Promise<EvalSummary | 
     log.info("evaluation already done", { date });
     return null;
   }
+  try {
+    return await evaluateDate(db, now, date);
+  } catch (e) {
+    // Un-claim the day so Lambda's automatic retry (and tomorrow's run) can score it; otherwise one
+    // transient DynamoDB error would leave the day unscored for good.
+    await db.delete("EVALDONE", date).catch(() => undefined);
+    throw e;
+  }
+}
+
+async function evaluateDate(db: Db, now: number, date: string): Promise<EvalSummary | null> {
   const preds = await predictionsForDate(db, date);
   const byBucket: Record<1 | 2, { samples: Sample[]; ratios: number[] }> = {
     1: { samples: [], ratios: [] },
