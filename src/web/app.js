@@ -268,8 +268,10 @@ function stationBox(o){
     });
   };
   var pick=function(s){input.value=s.name+" ("+s.code+")";o.value=s;close();msg.textContent="";o.onPick(s)};
+  var unavailable=function(){msg.textContent="Station search is unavailable right now; you can still type the train number."};
   var refresh=function(){
-    if(!stations){msg.textContent="Loading stations…";return}
+    /* typing also starts the download (not only focus), so autofill or scripted input still gets suggestions */
+    if(!stations){msg.textContent="Loading stations…";loadStations().then(function(){if(input.value.trim()||document.activeElement===input)refresh()},unavailable);return}
     items=findStations(input.value);list.textContent="";act=items.length?0:-1;
     items.forEach(function(s,k){
       var li=h("li",{id:listId+"-"+k,role:"option",class:"sbox-opt"},[h("span",{text:s.name}),h("span",{class:"mono",text:s.code})]);
@@ -280,8 +282,7 @@ function stationBox(o){
     msg.textContent=!open&&input.value.trim().length>=2?"No station matches \u201c"+input.value.trim()+"\u201d.":"";
   };
   input.addEventListener("focus",function(){
-    loadStations().then(function(){if(document.activeElement===input&&!o.value)refresh()},
-      function(){msg.textContent="Station search is unavailable right now; you can still type the train number."});
+    loadStations().then(function(){if(document.activeElement===input&&!o.value)refresh()},unavailable);
   });
   input.addEventListener("input",function(){if(o.value){o.value=null;o.onPick(null)}refresh()});
   input.addEventListener("keydown",function(e){
