@@ -18,14 +18,22 @@
     <span id="health" class="pill" role="status" aria-live="polite"><span class="dot"></span><span id="healthTxt">checking data feed…</span></span>
   </div>
   <p class="tag">It is December and North India's trains run hours late. Enter your journey and find out, before you leave home, which connection you are about to miss and what to take instead.</p>
+  <ol class="steps" aria-label="How to use Fog Mode">
+    <li>Type the number of the train you board first, then the train you change to.</li>
+    <li>Fog Mode picks the station where you change; adjust it if you need to.</li>
+    <li>Check the risk, then let Fog Mode watch the journey and e-mail you.</li>
+  </ol>
 </header>
 
 <main>
-<section aria-labelledby="jh">
-  <h2 id="jh" class="sr">Your journey</h2>
+<section id="journey" aria-labelledby="jh">
+  <div class="sec-head">
+    <h2 id="jh">Your journey</h2>
+    <span class="sec-links"><button id="example" class="link" type="button">Try an example</button><button id="reset" class="link" type="button" hidden>Start over</button></span>
+  </div>
   <div id="legs"></div>
-  <div class="row">
-    <button id="addLeg" class="link" type="button">+ Add another train</button>
+  <button id="addLeg" class="add-leg" type="button">+ Add another train (a second change)</button>
+  <div class="actions">
     <div>
       <label for="minT">Time you need to change trains</label>
       <select id="minT">
@@ -41,7 +49,7 @@
   <div id="formErr" class="err" role="alert"></div>
 </section>
 
-<section id="result" aria-live="polite"></section>
+<section id="result" aria-live="polite" aria-label="Forecast"></section>
 
 <section id="watchBox" class="card" hidden>
   <h2>Get warned automatically</h2>
